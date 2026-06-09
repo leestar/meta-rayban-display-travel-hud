@@ -1,0 +1,1037 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Travel HUD — Admin</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root {
+    --bg: #0b0b0d;
+    --panel: #17171c;
+    --panel-hi: #1f1f26;
+    --border: #2a2a33;
+    --text: #f5f5f7;
+    --muted: #9a9aa6;
+    --accent: #00d4ff;
+    --danger: #ff5252;
+    --ok: #00e676;
+    /* category colours */
+    --cat-dining: #ff6b35;
+    --cat-activity: #00e676;
+    --cat-shopping: #ffd600;
+    --cat-temple: #ff4081;
+    --cat-nightlife: #bb86fc;
+    --cat-transport: #40c4ff;
+    --cat-lodging: #ff8a65;
+    --cat-other: #bdbdbd;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  header {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  header h1 { margin: 0; font-size: 18px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  header .spacer { flex: 1; }
+  /* profile chip — always-visible switcher */
+  .profile-chip {
+    display: flex; align-items: center; gap: 6px;
+    background: var(--panel-hi);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 4px 6px 4px 12px;
+    font-size: 13px;
+  }
+  .profile-chip select {
+    background: transparent; color: var(--accent);
+    border: none; padding: 4px 2px; font: inherit; font-weight: 600;
+    appearance: none; -webkit-appearance: none; cursor: pointer;
+    max-width: 40vw; text-overflow: ellipsis;
+  }
+  .profile-chip select:focus { outline: none; }
+  .profile-chip .caret { color: var(--muted); pointer-events: none; }
+
+  /* tabs */
+  nav.tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    background: var(--bg);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  nav.tabs button {
+    flex: 1;
+    min-width: 80px;
+    padding: 12px 8px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font-size: 14px;
+    cursor: pointer;
+  }
+  nav.tabs button.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  main { padding: 16px; max-width: 720px; margin: 0 auto; }
+  section.tab { display: none; }
+  section.tab.active { display: block; }
+
+  /* toolbar above lists */
+  .toolbar {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .spacer { flex: 1; }
+
+  /* buttons */
+  button, .btn {
+    background: var(--panel-hi);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 14px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  button:hover { background: #26262f; }
+  button.primary { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #33ddff; }
+  button.danger { color: var(--danger); }
+  button.icon { padding: 6px 9px; min-width: 34px; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* list cards */
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+  }
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .card-head .title { font-weight: 600; flex: 1; min-width: 0; word-break: break-word; }
+  .card-head .meta { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .card .sub { color: var(--muted); font-size: 13px; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+  .card .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .card.done .title { text-decoration: line-through; color: var(--muted); }
+  .empty { color: var(--muted); text-align: center; padding: 30px 0; font-size: 14px; }
+
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .pill.cat-dining    { background: var(--cat-dining); color:#000; }
+  .pill.cat-activity  { background: var(--cat-activity); color:#000; }
+  .pill.cat-shopping  { background: var(--cat-shopping); color:#000; }
+  .pill.cat-temple    { background: var(--cat-temple); color:#000; }
+  .pill.cat-nightlife { background: var(--cat-nightlife); color:#000; }
+  .pill.cat-transport { background: var(--cat-transport); color:#000; }
+  .pill.cat-lodging   { background: var(--cat-lodging); color:#000; }
+  .pill.cat-other     { background: var(--cat-other); color:#000; }
+  .pill.pin { background: var(--accent); color:#000; }
+
+  /* forms */
+  label { display: block; margin: 10px 0 4px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=number], input[type=date], select, textarea {
+    width: 100%;
+    background: #0e0e12;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 9px 10px;
+    font: inherit;
+  }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  textarea { resize: vertical; min-height: 80px; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .check input { width: auto; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  /* dialogs */
+  dialog {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--text);
+    padding: 0;
+    width: min(92vw, 540px);
+    max-height: 90vh;
+  }
+  dialog::backdrop { background: rgba(0,0,0,0.7); }
+  dialog .dlg-body { padding: 18px 20px; overflow-y: auto; max-height: calc(90vh - 120px); }
+  dialog h2 { margin: 0; padding: 16px 20px; border-bottom: 1px solid var(--border); font-size: 16px; }
+  dialog .dlg-foot {
+    display: flex; gap: 8px; justify-content: flex-end;
+    padding: 14px 20px; border-top: 1px solid var(--border);
+  }
+
+  /* settings form */
+  .settings-grid label { margin-top: 14px; }
+  details {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-top: 16px;
+  }
+  details summary { cursor: pointer; font-weight: 600; }
+
+  /* toast */
+  #toast {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--panel-hi);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 14px;
+    opacity: 0;
+    transition: opacity 200ms;
+    pointer-events: none;
+    z-index: 100;
+    max-width: 90vw;
+  }
+  #toast.show { opacity: 1; }
+  #toast.err { border-color: var(--danger); color: var(--danger); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Travel HUD — Admin</h1>
+  <span class="sub">Data entry for the glasses HUD</span>
+  <div class="spacer"></div>
+  <label class="profile-chip" title="Switch active profile (glasses pick up on next view change)">
+    <span>👤</span>
+    <select id="profile-switcher" onchange="onProfileSwitch(this.value)"></select>
+    <span class="caret">▾</span>
+  </label>
+</header>
+
+<nav class="tabs">
+  <button data-tab="pois" class="active">POIs</button>
+  <button data-tab="objectives">Objectives</button>
+  <button data-tab="notes">Notes</button>
+  <button data-tab="briefs">Briefs</button>
+  <button data-tab="profiles">Profiles</button>
+  <button data-tab="settings">Settings</button>
+</nav>
+
+<main>
+  <!-- ============ POIs ============ -->
+  <section class="tab active" id="tab-pois">
+    <div class="toolbar">
+      <button class="primary" onclick="openPoiDialog()">+ Add POI</button>
+      <button onclick="openBulkImport('pois')">Bulk JSON</button>
+      <div class="spacer"></div>
+      <span class="sub" id="poi-count"></span>
+    </div>
+    <div id="poi-list"></div>
+  </section>
+
+  <!-- ============ Objectives ============ -->
+  <section class="tab" id="tab-objectives">
+    <div class="toolbar">
+      <button class="primary" onclick="openObjDialog()">+ Add Objective</button>
+      <button onclick="openBulkImport('objectives')">Bulk JSON</button>
+    </div>
+    <div id="obj-list"></div>
+  </section>
+
+  <!-- ============ Notes ============ -->
+  <section class="tab" id="tab-notes">
+    <div class="toolbar">
+      <button class="primary" onclick="openNoteDialog()">+ Add Note</button>
+      <button onclick="openBulkImport('notes')">Bulk JSON</button>
+    </div>
+    <div id="note-list"></div>
+  </section>
+
+  <!-- ============ Briefs ============ -->
+  <section class="tab" id="tab-briefs">
+    <div class="toolbar">
+      <button onclick="loadBriefs()">↻ Refresh</button>
+      <div class="spacer"></div>
+      <button class="danger" onclick="clearAllBriefs()">Clear all</button>
+    </div>
+    <div id="brief-usage" class="card"></div>
+    <div id="brief-list"></div>
+  </section>
+
+  <!-- ============ Profiles ============ -->
+  <section class="tab" id="tab-profiles">
+    <div class="toolbar">
+      <button class="primary" onclick="openProfileDialog()">+ New profile</button>
+      <div class="spacer"></div>
+      <span class="sub">Each profile has its own POIs, objectives, notes &amp; settings.</span>
+    </div>
+    <div id="profile-list"></div>
+  </section>
+
+  <!-- ============ Settings ============ -->
+  <section class="tab" id="tab-settings">
+    <form id="settings-form" class="settings-grid card" onsubmit="saveSettings(event)">
+      <div class="row">
+        <div>
+          <label>Home currency</label>
+          <select name="homeCurrency"></select>
+        </div>
+        <div>
+          <label>Trip currency</label>
+          <select name="tripCurrency"></select>
+        </div>
+      </div>
+      <div class="hint">CONVERT defaults to <em>trip → home</em>. Picker on the glasses lets you swap or pick any other supported currency.</div>
+
+      <div class="row">
+        <div>
+          <label>Trip start</label>
+          <input type="date" name="tripStartDate">
+        </div>
+        <div>
+          <label>Trip end</label>
+          <input type="date" name="tripEndDate">
+        </div>
+      </div>
+
+      <label>Home base label</label>
+      <input type="text" name="homeLabel" placeholder="Hotel Gracery">
+
+      <div class="row">
+        <div>
+          <label>Home lat</label>
+          <input type="number" step="any" name="homeLat">
+        </div>
+        <div>
+          <label>Home lng</label>
+          <input type="number" step="any" name="homeLng">
+        </div>
+      </div>
+      <button type="button" onclick="useMyLocation('settings')">📍 Use my location</button>
+
+      <div class="check">
+        <input type="checkbox" name="enableBriefs" id="enableBriefs">
+        <label for="enableBriefs" style="margin:0">Enable AI briefings ("Where Am I?")</label>
+      </div>
+
+      <div style="margin-top:18px">
+        <button type="submit" class="primary">Save settings</button>
+      </div>
+    </form>
+
+    <details>
+      <summary>Backup / Restore</summary>
+      <p class="hint">"Export profile" backs up only the active profile (legacy shape, restores into the active profile). "Export all" backs up every profile. Import auto-detects shape.</p>
+      <div class="toolbar" style="margin:10px 0 0">
+        <button onclick="exportAll(false)">⬇ Export profile</button>
+        <button onclick="exportAll(true)">⬇ Export all profiles</button>
+        <button onclick="document.getElementById('import-file').click()">⬆ Import from file</button>
+        <input type="file" id="import-file" accept="application/json" style="display:none" onchange="importAll(event)">
+      </div>
+    </details>
+  </section>
+</main>
+
+<!-- ============ POI dialog ============ -->
+<dialog id="poi-dialog">
+  <h2 id="poi-dlg-title">Add POI</h2>
+  <form id="poi-form" class="dlg-body" method="dialog">
+    <input type="hidden" name="id">
+    <label>Name *</label>
+    <input type="text" name="name" required>
+    <label>Japanese name</label>
+    <input type="text" name="nameJa">
+    <label>Category</label>
+    <select name="category">
+      <option value="dining">Dining</option>
+      <option value="activity">Activity</option>
+      <option value="shopping">Shopping</option>
+      <option value="temple">Temple</option>
+      <option value="nightlife">Nightlife</option>
+      <option value="transport">Transport</option>
+      <option value="lodging">Lodging</option>
+      <option value="other">Other</option>
+    </select>
+    <div class="row">
+      <div><label>Lat *</label><input type="number" step="any" name="lat" required></div>
+      <div><label>Lng *</label><input type="number" step="any" name="lng" required></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button type="button" onclick="useMyLocation('poi')">📍 My location</button>
+      <input type="text" id="poi-paste" placeholder="paste coords / Maps URL" oninput="parseCoords(this.value)">
+    </div>
+    <div class="hint">Google Maps: right-click → copy coordinates, or paste a maps URL.</div>
+    <label>Notes</label>
+    <textarea name="notes" rows="3"></textarea>
+    <div class="check">
+      <input type="checkbox" name="visited" id="poi-visited">
+      <label for="poi-visited" style="margin:0">Visited</label>
+    </div>
+  </form>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('poi-dialog').close()">Cancel</button>
+    <button class="primary" onclick="savePoi()">Save</button>
+  </div>
+</dialog>
+
+<!-- ============ Objective dialog ============ -->
+<dialog id="obj-dialog">
+  <h2 id="obj-dlg-title">Add Objective</h2>
+  <form id="obj-form" class="dlg-body" method="dialog">
+    <input type="hidden" name="id">
+    <label>Text *</label>
+    <input type="text" name="text" required>
+    <div class="check">
+      <input type="checkbox" name="completed" id="obj-completed">
+      <label for="obj-completed" style="margin:0">Completed</label>
+    </div>
+  </form>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('obj-dialog').close()">Cancel</button>
+    <button class="primary" onclick="saveObj()">Save</button>
+  </div>
+</dialog>
+
+<!-- ============ Note dialog ============ -->
+<dialog id="note-dialog">
+  <h2 id="note-dlg-title">Add Note</h2>
+  <form id="note-form" class="dlg-body" method="dialog">
+    <input type="hidden" name="id">
+    <label>Title *</label>
+    <input type="text" name="title" required>
+    <label>Content</label>
+    <textarea name="content" rows="6"></textarea>
+    <div class="check">
+      <input type="checkbox" name="pinned" id="note-pinned">
+      <label for="note-pinned" style="margin:0">Pinned (show first on glasses)</label>
+    </div>
+  </form>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('note-dialog').close()">Cancel</button>
+    <button class="primary" onclick="saveNote()">Save</button>
+  </div>
+</dialog>
+
+<!-- ============ Profile dialog (new / duplicate) ============ -->
+<dialog id="profile-dialog">
+  <h2>New profile</h2>
+  <form id="profile-form" class="dlg-body" method="dialog">
+    <label>Name *</label>
+    <input type="text" id="profile-name" required placeholder="Japan 2026">
+    <label>Start from</label>
+    <select id="profile-copy-from">
+      <option value="">Empty</option>
+    </select>
+    <div class="hint">Duplicating clones POIs, objectives, notes &amp; settings with fresh ids.</div>
+  </form>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('profile-dialog').close()">Cancel</button>
+    <button class="primary" onclick="saveNewProfile()">Create</button>
+  </div>
+</dialog>
+
+<!-- ============ Bulk import dialog ============ -->
+<dialog id="bulk-dialog">
+  <h2 id="bulk-title">Bulk import</h2>
+  <div class="dlg-body">
+    <p class="hint" id="bulk-hint"></p>
+    <textarea id="bulk-text" rows="12" placeholder='[{"name":"...","lat":35.6,"lng":139.7}]'></textarea>
+  </div>
+  <div class="dlg-foot">
+    <button onclick="document.getElementById('bulk-dialog').close()">Cancel</button>
+    <button class="primary" onclick="doBulkImport()">Import</button>
+  </div>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+
+// ---------------------------------------------------------------------------
+// API + state
+// ---------------------------------------------------------------------------
+const api = {
+  async _fetch(path, opts) {
+    const res = await fetch(`/api/${path}`, opts);
+    if (res.status === 401) {
+      location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+      return new Promise(() => {});
+    }
+    if (!res.ok) {
+      const msg = await res.text().catch(() => res.statusText);
+      throw new Error(`${res.status} ${msg}`);
+    }
+    if (res.status === 204) return null;
+    return res.json();
+  },
+  get:  (p)    => api._fetch(p),
+  post: (p, b) => api._fetch(p, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b) }),
+  put:  (p, b) => api._fetch(p, { method:'PUT',  headers:{'Content-Type':'application/json'}, body:JSON.stringify(b) }),
+  del:  (p)    => api._fetch(p, { method:'DELETE' }),
+};
+
+const state = { pois: [], objectives: [], notes: [], settings: {}, profiles: [], activeProfileId: null };
+let bulkTarget = null;
+
+const CATEGORIES = ['dining','activity','shopping','temple','nightlife','transport','lodging','other'];
+
+function toast(msg, isErr) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className = isErr ? 'show err' : 'show';
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.className = '', 2400);
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function byOrder(a, b) { return (a.order ?? 0) - (b.order ?? 0); }
+
+// ---------------------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------------------
+document.querySelectorAll('nav.tabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('section.tab').forEach(s => s.classList.toggle('active', s.id === `tab-${btn.dataset.tab}`));
+    if (btn.dataset.tab === 'briefs') loadBriefs();
+    if (btn.dataset.tab === 'profiles') loadProfiles();
+  };
+});
+
+// ---------------------------------------------------------------------------
+// POIs
+// ---------------------------------------------------------------------------
+async function loadPois() {
+  state.pois = await api.get('pois');
+  renderPois();
+}
+function renderPois() {
+  const list = document.getElementById('poi-list');
+  document.getElementById('poi-count').textContent = `${state.pois.length} total`;
+  if (!state.pois.length) { list.innerHTML = '<div class="empty">No POIs yet.</div>'; return; }
+  const sorted = [...state.pois].sort(byOrder);
+  list.innerHTML = sorted.map(p => `
+    <div class="card">
+      <div class="card-head">
+        <span class="title">${esc(p.name)}${p.nameJa ? ` <span style="color:var(--muted);font-weight:400">${esc(p.nameJa)}</span>` : ''}</span>
+        <span class="pill cat-${esc(p.category)}">${esc(p.category)}</span>
+      </div>
+      <div class="sub">${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.visited ? ' · ✓ visited' : ''}</div>
+      ${p.notes ? `<div class="sub">${esc(p.notes)}</div>` : ''}
+      <div class="actions">
+        <button class="icon" onclick="openPoiDialog('${p.id}')">Edit</button>
+        <button class="icon" onclick="toggleVisited('${p.id}')">${p.visited ? 'Unvisit' : 'Visited'}</button>
+        <a class="btn icon" target="_blank" href="https://www.google.com/maps?q=${p.lat},${p.lng}">Map ↗</a>
+        <div class="spacer"></div>
+        <button class="icon danger" onclick="delItem('pois','${p.id}')">Delete</button>
+      </div>
+    </div>`).join('');
+}
+function openPoiDialog(id) {
+  const f = document.getElementById('poi-form');
+  f.reset();
+  document.getElementById('poi-paste').value = '';
+  document.getElementById('poi-dlg-title').textContent = id ? 'Edit POI' : 'Add POI';
+  if (id) {
+    const p = state.pois.find(x => x.id === id);
+    f.id.value = p.id; f.name.value = p.name; f.nameJa.value = p.nameJa || '';
+    f.category.value = p.category; f.lat.value = p.lat; f.lng.value = p.lng;
+    f.notes.value = p.notes || ''; f.visited.checked = !!p.visited;
+  } else {
+    f.id.value = '';
+    f.category.value = 'other';
+  }
+  document.getElementById('poi-dialog').showModal();
+}
+async function savePoi() {
+  const f = document.getElementById('poi-form');
+  if (!f.reportValidity()) return;
+  const body = {
+    name: f.name.value.trim(),
+    nameJa: f.nameJa.value.trim(),
+    category: f.category.value,
+    lat: parseFloat(f.lat.value),
+    lng: parseFloat(f.lng.value),
+    notes: f.notes.value.trim(),
+    visited: f.visited.checked,
+  };
+  try {
+    if (f.id.value) await api.put(`pois/${f.id.value}`, body);
+    else await api.post('pois', { ...body, order: state.pois.length });
+    document.getElementById('poi-dialog').close();
+    await loadPois();
+    toast('Saved');
+  } catch (e) { toast(e.message, true); }
+}
+async function toggleVisited(id) {
+  const p = state.pois.find(x => x.id === id);
+  await api.put(`pois/${id}`, { visited: !p.visited });
+  await loadPois();
+}
+function parseCoords(text) {
+  // Accept "35.66, 139.70" or a Google Maps URL containing "@35.66,139.70"
+  let m = text.match(/(-?\d{1,3}\.\d+)[,\s]+(-?\d{1,3}\.\d+)/);
+  if (!m) m = text.match(/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/);
+  if (m) {
+    const f = document.getElementById('poi-form');
+    f.lat.value = parseFloat(m[1]);
+    f.lng.value = parseFloat(m[2]);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Objectives
+// ---------------------------------------------------------------------------
+async function loadObjectives() {
+  state.objectives = await api.get('objectives');
+  renderObjectives();
+}
+function renderObjectives() {
+  const list = document.getElementById('obj-list');
+  if (!state.objectives.length) { list.innerHTML = '<div class="empty">No objectives yet.</div>'; return; }
+  const sorted = [...state.objectives].sort(byOrder);
+  list.innerHTML = sorted.map((o, i) => `
+    <div class="card ${o.completed ? 'done' : ''}">
+      <div class="card-head">
+        <span class="title">${o.completed ? '☑' : '☐'} ${esc(o.text)}</span>
+      </div>
+      <div class="actions">
+        <button class="icon" onclick="toggleObj('${o.id}')">${o.completed ? 'Undo' : 'Done'}</button>
+        <button class="icon" onclick="openObjDialog('${o.id}')">Edit</button>
+        <button class="icon" onclick="reorder('objectives','${o.id}',-1)" ${i===0?'disabled':''}>↑</button>
+        <button class="icon" onclick="reorder('objectives','${o.id}',1)" ${i===sorted.length-1?'disabled':''}>↓</button>
+        <div class="spacer"></div>
+        <button class="icon danger" onclick="delItem('objectives','${o.id}')">Delete</button>
+      </div>
+    </div>`).join('');
+}
+function openObjDialog(id) {
+  const f = document.getElementById('obj-form');
+  f.reset();
+  document.getElementById('obj-dlg-title').textContent = id ? 'Edit Objective' : 'Add Objective';
+  if (id) {
+    const o = state.objectives.find(x => x.id === id);
+    f.id.value = o.id; f.text.value = o.text; f.completed.checked = !!o.completed;
+  } else { f.id.value = ''; }
+  document.getElementById('obj-dialog').showModal();
+}
+async function saveObj() {
+  const f = document.getElementById('obj-form');
+  if (!f.reportValidity()) return;
+  const body = { text: f.text.value.trim(), completed: f.completed.checked };
+  try {
+    if (f.id.value) await api.put(`objectives/${f.id.value}`, body);
+    else await api.post('objectives', { ...body, order: state.objectives.length });
+    document.getElementById('obj-dialog').close();
+    await loadObjectives();
+    toast('Saved');
+  } catch (e) { toast(e.message, true); }
+}
+async function toggleObj(id) {
+  const o = state.objectives.find(x => x.id === id);
+  await api.put(`objectives/${id}`, { completed: !o.completed });
+  await loadObjectives();
+}
+
+// ---------------------------------------------------------------------------
+// Notes
+// ---------------------------------------------------------------------------
+async function loadNotes() {
+  state.notes = await api.get('notes');
+  renderNotes();
+}
+function renderNotes() {
+  const list = document.getElementById('note-list');
+  if (!state.notes.length) { list.innerHTML = '<div class="empty">No notes yet.</div>'; return; }
+  const sorted = [...state.notes].sort((a,b) => (b.pinned - a.pinned) || byOrder(a,b));
+  list.innerHTML = sorted.map((n, i) => `
+    <div class="card">
+      <div class="card-head">
+        <span class="title">${esc(n.title)}</span>
+        ${n.pinned ? '<span class="pill pin">pinned</span>' : ''}
+      </div>
+      <div class="sub">${esc((n.content||'').slice(0,160))}${(n.content||'').length>160?'…':''}</div>
+      <div class="actions">
+        <button class="icon" onclick="openNoteDialog('${n.id}')">Edit</button>
+        <button class="icon" onclick="togglePin('${n.id}')">${n.pinned ? 'Unpin' : 'Pin'}</button>
+        <button class="icon" onclick="reorder('notes','${n.id}',-1)" ${i===0?'disabled':''}>↑</button>
+        <button class="icon" onclick="reorder('notes','${n.id}',1)" ${i===sorted.length-1?'disabled':''}>↓</button>
+        <div class="spacer"></div>
+        <button class="icon danger" onclick="delItem('notes','${n.id}')">Delete</button>
+      </div>
+    </div>`).join('');
+}
+function openNoteDialog(id) {
+  const f = document.getElementById('note-form');
+  f.reset();
+  document.getElementById('note-dlg-title').textContent = id ? 'Edit Note' : 'Add Note';
+  if (id) {
+    const n = state.notes.find(x => x.id === id);
+    f.id.value = n.id; f.title.value = n.title; f.content.value = n.content || ''; f.pinned.checked = !!n.pinned;
+  } else { f.id.value = ''; }
+  document.getElementById('note-dialog').showModal();
+}
+async function saveNote() {
+  const f = document.getElementById('note-form');
+  if (!f.reportValidity()) return;
+  const body = { title: f.title.value.trim(), content: f.content.value, pinned: f.pinned.checked };
+  try {
+    if (f.id.value) await api.put(`notes/${f.id.value}`, body);
+    else await api.post('notes', { ...body, order: state.notes.length });
+    document.getElementById('note-dialog').close();
+    await loadNotes();
+    toast('Saved');
+  } catch (e) { toast(e.message, true); }
+}
+async function togglePin(id) {
+  const n = state.notes.find(x => x.id === id);
+  await api.put(`notes/${id}`, { pinned: !n.pinned });
+  await loadNotes();
+}
+
+// ---------------------------------------------------------------------------
+// Generic: delete + reorder + bulk import
+// ---------------------------------------------------------------------------
+async function delItem(coll, id) {
+  if (!confirm('Delete this item?')) return;
+  await api.del(`${coll}/${id}`);
+  await reload(coll);
+  toast('Deleted');
+}
+async function reorder(coll, id, dir) {
+  const arr = [...state[coll]].sort(byOrder);
+  const i = arr.findIndex(x => x.id === id);
+  const j = i + dir;
+  if (j < 0 || j >= arr.length) return;
+  const a = arr[i], b = arr[j];
+  await Promise.all([
+    api.put(`${coll}/${a.id}`, { order: b.order ?? j }),
+    api.put(`${coll}/${b.id}`, { order: a.order ?? i }),
+  ]);
+  await reload(coll);
+}
+function reload(coll) {
+  if (coll === 'pois') return loadPois();
+  if (coll === 'objectives') return loadObjectives();
+  if (coll === 'notes') return loadNotes();
+}
+function openBulkImport(coll) {
+  bulkTarget = coll;
+  document.getElementById('bulk-title').textContent = `Bulk import — ${coll}`;
+  const hints = {
+    pois: 'Array of {name, category, lat, lng, nameJa?, notes?}.',
+    objectives: 'Array of {text, completed?}.',
+    notes: 'Array of {title, content?, pinned?}.',
+  };
+  document.getElementById('bulk-hint').textContent = hints[coll];
+  document.getElementById('bulk-text').value = '';
+  document.getElementById('bulk-dialog').showModal();
+}
+async function doBulkImport() {
+  let arr;
+  try { arr = JSON.parse(document.getElementById('bulk-text').value); }
+  catch (e) { return toast('Invalid JSON: ' + e.message, true); }
+  if (!Array.isArray(arr)) return toast('Expected a JSON array', true);
+  let ok = 0;
+  for (const item of arr) {
+    try { await api.post(bulkTarget, item); ok++; }
+    catch (e) { console.warn('skip', item, e); }
+  }
+  document.getElementById('bulk-dialog').close();
+  await reload(bulkTarget);
+  toast(`Imported ${ok}/${arr.length}`);
+}
+
+// ---------------------------------------------------------------------------
+// Briefs (endpoints arrive in Phase 8a; degrade gracefully until then)
+// ---------------------------------------------------------------------------
+async function loadBriefs() {
+  const usageEl = document.getElementById('brief-usage');
+  const listEl = document.getElementById('brief-list');
+  usageEl.innerHTML = '<span class="sub">Loading…</span>';
+  listEl.innerHTML = '';
+  try {
+    const usage = await api.get('brief/usage');
+    const cost = (usage.inputTokens/1e6*1.0 + usage.outputTokens/1e6*5.0 + usage.searches*0.01).toFixed(3);
+    usageEl.innerHTML = `
+      <div class="card-head"><span class="title">Usage this trip</span></div>
+      <div class="sub">${usage.briefCount} briefs · ${usage.inputTokens.toLocaleString()} in / ${usage.outputTokens.toLocaleString()} out tok · ${usage.searches} searches</div>
+      <div class="sub">≈ <b style="color:var(--accent)">$${cost}</b> (Haiku $1/$5 per MTok, search $10/1k)</div>`;
+  } catch {
+    usageEl.innerHTML = '<span class="sub">Brief service not active yet (Phase 8a).</span>';
+  }
+  try {
+    const briefs = await api.get('brief/cache');
+    if (!briefs.length) { listEl.innerHTML = '<div class="empty">No cached briefs.</div>'; return; }
+    listEl.innerHTML = briefs.map(b => `
+      <div class="card">
+        <div class="card-head">
+          <span class="title">${esc(b.placeName)}</span>
+          <span class="meta">${esc(b.scale)} · ${esc(b.category)}</span>
+        </div>
+        <div class="sub">${esc((b.content||'').slice(0,140))}…</div>
+        <div class="sub">Cached ${new Date(b.createdAt).toLocaleString()} · expires ${new Date(b.expiresAt).toLocaleString()}</div>
+        <div class="actions">
+          <button class="icon danger" onclick="invalidateBrief('${b.id}')">Invalidate</button>
+        </div>
+      </div>`).join('');
+  } catch {
+    listEl.innerHTML = '<div class="empty">Brief cache endpoint not available yet.</div>';
+  }
+}
+async function invalidateBrief(id) {
+  try { await api.del(`brief/cache/${id}`); await loadBriefs(); toast('Invalidated'); }
+  catch (e) { toast(e.message, true); }
+}
+async function clearAllBriefs() {
+  if (!confirm('Clear all cached briefs?')) return;
+  try { await api.del('brief/cache'); await loadBriefs(); toast('Cleared'); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ---------------------------------------------------------------------------
+// Profiles
+// ---------------------------------------------------------------------------
+async function loadProfiles() {
+  const profiles = await api.get('profiles');
+  state.profiles = profiles;
+  const active = profiles.find(p => p.isActive);
+  state.activeProfileId = active?.id ?? null;
+  renderProfileSwitcher();
+  renderProfileList();
+}
+
+function renderProfileSwitcher() {
+  const sel = document.getElementById('profile-switcher');
+  sel.innerHTML = state.profiles.map(p =>
+    `<option value="${esc(p.id)}"${p.isActive ? ' selected' : ''}>${esc(p.name)}</option>`
+  ).join('');
+}
+
+function renderProfileList() {
+  const list = document.getElementById('profile-list');
+  if (!state.profiles.length) { list.innerHTML = '<div class="empty">No profiles.</div>'; return; }
+  const onlyOne = state.profiles.length <= 1;
+  list.innerHTML = state.profiles.map(p => {
+    const deleteDisabled = p.isActive || onlyOne;
+    const deleteTitle = p.isActive ? 'Switch to a different profile first' : (onlyOne ? "Can't delete the only profile" : '');
+    return `
+      <div class="card">
+        <div class="card-head">
+          <span class="title">${esc(p.name)}</span>
+          ${p.isActive ? '<span class="pill pin">active</span>' : ''}
+        </div>
+        <div class="sub">Created ${new Date(p.createdAt).toLocaleDateString()} · id ${esc(p.id)}</div>
+        <div class="actions">
+          ${p.isActive ? '' : `<button class="icon" onclick="switchProfile('${esc(p.id)}')">Switch</button>`}
+          <button class="icon" onclick="renameProfile('${esc(p.id)}')">Rename</button>
+          <button class="icon" onclick="openProfileDialog('${esc(p.id)}')">Duplicate</button>
+          <div class="spacer"></div>
+          <button class="icon danger" onclick="deleteProfile('${esc(p.id)}')" ${deleteDisabled ? 'disabled' : ''} ${deleteTitle ? `title="${esc(deleteTitle)}"` : ''}>Delete</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+async function onProfileSwitch(id) {
+  if (!id || id === state.activeProfileId) return;
+  await switchProfile(id);
+}
+
+async function switchProfile(id) {
+  try {
+    const { name } = await api.put('active-profile', { id });
+    await reloadActiveProfileData();
+    toast(`Switched to ${name}. Glasses update on next view change.`);
+  } catch (e) {
+    toast(e.message, true);
+    await loadProfiles(); // resync switcher to whatever the server says
+  }
+}
+
+async function reloadActiveProfileData() {
+  await Promise.all([loadProfiles(), loadPois(), loadObjectives(), loadNotes(), loadSettings()]);
+  // Briefs are global (not per-profile) so no reload needed.
+}
+
+function openProfileDialog(copyFromId = '') {
+  const dlg = document.getElementById('profile-dialog');
+  document.getElementById('profile-name').value = '';
+  const sel = document.getElementById('profile-copy-from');
+  sel.innerHTML = '<option value="">Empty</option>' +
+    state.profiles.map(p => `<option value="${esc(p.id)}"${p.id === copyFromId ? ' selected' : ''}>Duplicate of ${esc(p.name)}</option>`).join('');
+  dlg.querySelector('h2').textContent = copyFromId ? 'Duplicate profile' : 'New profile';
+  if (copyFromId) {
+    const src = state.profiles.find(p => p.id === copyFromId);
+    if (src) document.getElementById('profile-name').value = `${src.name} (copy)`;
+  }
+  dlg.showModal();
+  setTimeout(() => document.getElementById('profile-name').focus(), 0);
+}
+
+async function saveNewProfile() {
+  const name = document.getElementById('profile-name').value.trim();
+  if (!name) return toast('Name required', true);
+  const copyFromId = document.getElementById('profile-copy-from').value || undefined;
+  try {
+    await api.post('profiles', copyFromId ? { name, copyFromId } : { name });
+    document.getElementById('profile-dialog').close();
+    await loadProfiles();
+    toast('Profile created');
+  } catch (e) { toast(e.message, true); }
+}
+
+async function renameProfile(id) {
+  const p = state.profiles.find(x => x.id === id);
+  const name = prompt('Rename profile', p?.name || '');
+  if (!name || !name.trim()) return;
+  try { await api.put(`profiles/${id}`, { name: name.trim() }); await loadProfiles(); toast('Renamed'); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function deleteProfile(id) {
+  const p = state.profiles.find(x => x.id === id);
+  if (!confirm(`Delete profile "${p?.name}"? Its POIs, notes, objectives & settings will be lost.`)) return;
+  try { await api.del(`profiles/${id}`); await loadProfiles(); toast('Deleted'); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+let currencyOptions = null;
+async function ensureCurrencyOptions() {
+  if (currencyOptions) return currencyOptions;
+  try {
+    currencyOptions = await api.get('currencies');
+  } catch {
+    currencyOptions = [{ code: 'USD', name: 'US Dollar' }, { code: 'JPY', name: 'Japanese Yen' }];
+  }
+  return currencyOptions;
+}
+function populateCurrencySelect(sel, selected) {
+  const list = currencyOptions || [];
+  sel.innerHTML = list.map(c => `<option value="${c.code}">${c.code} — ${esc(c.name)}</option>`).join('');
+  if (selected && list.some(c => c.code === selected)) sel.value = selected;
+}
+async function loadSettings() {
+  await ensureCurrencyOptions();
+  state.settings = await api.get('settings');
+  const f = document.getElementById('settings-form');
+  populateCurrencySelect(f.homeCurrency, state.settings.homeCurrency);
+  populateCurrencySelect(f.tripCurrency, state.settings.tripCurrency);
+  for (const [k, v] of Object.entries(state.settings)) {
+    if (!(k in f.elements)) continue;
+    const el = f.elements[k];
+    if (el.tagName === 'SELECT') continue; // handled above
+    if (el.type === 'checkbox') el.checked = !!v;
+    else el.value = v ?? '';
+  }
+}
+async function saveSettings(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  const body = {
+    homeCurrency: f.homeCurrency.value,
+    tripCurrency: f.tripCurrency.value,
+    tripStartDate: f.tripStartDate.value || null,
+    tripEndDate: f.tripEndDate.value || null,
+    homeLabel: f.homeLabel.value.trim(),
+    homeLat: parseFloat(f.homeLat.value),
+    homeLng: parseFloat(f.homeLng.value),
+    enableBriefs: f.enableBriefs.checked,
+  };
+  try { await api.put('settings', body); toast('Settings saved'); }
+  catch (e) { toast(e.message, true); }
+}
+function useMyLocation(target) {
+  if (!navigator.geolocation) return toast('Geolocation not supported', true);
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      const lat = pos.coords.latitude.toFixed(6);
+      const lng = pos.coords.longitude.toFixed(6);
+      const f = document.getElementById(target === 'poi' ? 'poi-form' : 'settings-form');
+      (target === 'poi' ? f.lat : f.homeLat).value = lat;
+      (target === 'poi' ? f.lng : f.homeLng).value = lng;
+      toast(`Location: ${lat}, ${lng}`);
+    },
+    err => toast('Location error: ' + err.message, true),
+    { enableHighAccuracy: true, timeout: 8000 },
+  );
+}
+async function exportAll(full) {
+  const data = await api.get(full ? 'export?full=1' : 'export');
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const tag = full ? 'all-profiles' : (state.profiles.find(p => p.isActive)?.name || 'profile').replace(/\s+/g, '-').toLowerCase();
+  a.download = `japan-trip-backup-${tag}-${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+  toast('Exported');
+}
+async function importAll(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  if (!confirm('Replace all current data with the contents of this file?')) { ev.target.value = ''; return; }
+  try {
+    const text = await file.text();
+    const data = JSON.parse(text);
+    const res = await api.post('import', data);
+    const msg = res.shape === 'full'
+      ? `Imported ${res.profiles} profile(s)`
+      : `Imported: ${res.counts.pois} POIs, ${res.counts.objectives} objectives, ${res.counts.notes} notes`;
+    toast(msg);
+    await reloadActiveProfileData();
+  } catch (e) { toast('Import failed: ' + e.message, true); }
+  ev.target.value = '';
+}
+
+// ---------------------------------------------------------------------------
+// Boot
+// ---------------------------------------------------------------------------
+(async () => {
+  try {
+    await Promise.all([loadProfiles(), loadPois(), loadObjectives(), loadNotes(), loadSettings()]);
+  } catch (e) {
+    toast('Failed to load data: ' + e.message, true);
+  }
+})();
+</script>
+</body>
+</html>

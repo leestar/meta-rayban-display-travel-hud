@@ -1,0 +1,26 @@
+{
+  "_comment": "Plane-over-city favicon for the Meta Ray-Ban Display launcher. Coordinates are at 128x128. White on dark gradient — black is transparent on the additive display, so all visible art is #FFFFFF. Regenerate via: python3 scripts/favicon_generator.py --spec scripts/favicon-spec.json --out public/favicon.png",
+  "size": 128,
+  "background": {
+    "type": "gradient",
+    "from": "#1C1E21",
+    "to": "#0A0B0C"
+  },
+  "layers": [
+    {"type": "rrect", "x": 4,  "y": 116, "w": 120, "h": 3,  "radius": 1, "color": "#FFFFFF"},
+
+    {"type": "rrect", "x": 8,  "y": 84, "w": 18, "h": 32, "radius": 1, "color": "#FFFFFF"},
+    {"type": "rrect", "x": 28, "y": 70, "w": 22, "h": 46, "radius": 1, "color": "#FFFFFF"},
+    {"type": "rrect", "x": 52, "y": 80, "w": 16, "h": 36, "radius": 1, "color": "#FFFFFF"},
+    {"type": "rrect", "x": 70, "y": 60, "w": 24, "h": 56, "radius": 1, "color": "#FFFFFF"},
+    {"type": "rrect", "x": 96, "y": 76, "w": 20, "h": 40, "radius": 1, "color": "#FFFFFF"},
+
+    {"type": "points",
+     "points": [[112, 18], [78, 56], [88, 44], [56, 30]],
+     "color": "#FFFFFF"},
+
+    {"type": "circle", "cx": 50, "cy": 32, "r": 2.0, "color": "#FFFFFF"},
+    {"type": "circle", "cx": 44, "cy": 36, "r": 1.5, "color": "#FFFFFF"},
+    {"type": "circle", "cx": 38, "cy": 40, "r": 1.0, "color": "#FFFFFF"}
+  ]
+}

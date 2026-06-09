@@ -1,0 +1,1938 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=600, height=600, user-scalable=no">
+<title>Travel HUD</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  /* ───────────────────────────────────────────────────────────────────────
+     Display target: Meta Ray-Ban Display, 600×600 webview, DPAD-only input.
+     Hard rules: black bg, no scroll, ≥88px tap targets, #00d4ff focus ring.
+     ─────────────────────────────────────────────────────────────────────── */
+  :root {
+    --bg: #000;
+    --text: #f5f5f7;
+    --muted: #888;
+    --accent: #00d4ff;
+    --panel: #111;
+    --border: #2a2a2a;
+    --ok: #00e676;
+    --warn: #ffd600;
+    --err: #ff5252;
+    --cat-dining:#ff6b35; --cat-activity:#00e676; --cat-shopping:#ffd600;
+    --cat-temple:#ff4081; --cat-nightlife:#bb86fc; --cat-transport:#40c4ff;
+    --cat-lodging:#ff8a65; --cat-other:#bdbdbd;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 600px; height: 600px; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  [hidden] { display: none !important; }
+
+  /* ── header bar ───────────────────────────────────────────────────────── */
+  #header {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 15px;
+    gap: 14px;
+  }
+  #clock { font-weight: 600; font-variant-numeric: tabular-nums; }
+  #dayof { color: var(--muted); }
+  #header .grow { flex: 1; }
+  /* GPS pill — a single inline-flex container that doubles as the affordance
+     to enable / retry GPS. It becomes .focusable whenever GPS isn't fresh-ok,
+     so the user can press Select on it to re-prompt permission or restart
+     the watch. When fresh-ok it's just an indicator. */
+  #gps-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 8px; border-radius: 999px;
+    border: 1px solid transparent;
+  }
+  #gps-pill.focusable {
+    border-color: var(--border);
+    background: var(--panel);
+  }
+  #gps-label { color: var(--muted); font-size: 13px; }
+  #gps-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--err);
+  }
+  #gps-dot.ok   { background: var(--ok); }
+  #gps-dot.warn { background: var(--warn); }
+
+  /* ── stage (everything below header) ──────────────────────────────────── */
+  #stage { position: relative; width: 600px; height: 556px; }
+
+  /* ── focus ring ───────────────────────────────────────────────────────── */
+  .focusable { outline: none; cursor: pointer; }
+  .focusable.focused {
+    outline: 3px solid var(--accent);
+    outline-offset: -3px;
+    background: rgba(0, 212, 255, 0.08);
+  }
+
+  /* ── home menu (Vision Pro–style floating glass icons, hex-staggered) ── */
+  /* 6 narrow columns. Row 1 (3 tiles) sits in cols 1/3/5; row 2 (2 tiles)
+     sits in cols 2/4 so each lower icon falls in the gap of the upper row,
+     mimicking the visionOS launcher honeycomb. */
+  #menu {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    grid-template-rows: auto auto;
+    column-gap: 4px;
+    row-gap: 8px;
+    align-content: center;
+    justify-content: center;
+    justify-items: center;
+    padding: 24px 20px;
+    height: 100%;
+  }
+  .tile {
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    min-height: 0;
+  }
+  .tile:nth-child(1) { grid-column: 1 / span 2; grid-row: 1; }
+  .tile:nth-child(2) { grid-column: 3 / span 2; grid-row: 1; }
+  .tile:nth-child(3) { grid-column: 5 / span 2; grid-row: 1; }
+  .tile:nth-child(4) { grid-column: 2 / span 2; grid-row: 2; }
+  .tile:nth-child(5) { grid-column: 4 / span 2; grid-row: 2; }
+  .tile .ico {
+    width: 96px; height: 96px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 46px; line-height: 1;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow:
+      0 10px 28px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    transition: transform 160ms ease, box-shadow 160ms ease;
+  }
+  .tile .lbl {
+    font-size: 13px; font-weight: 600; letter-spacing: 0.6px;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  /* Override the rectangular .focusable.focused outline — round tiles get a
+     circular shadow ring + slight lift instead. */
+  .tile.focused { outline: none; background: transparent; }
+  .tile.focused .ico {
+    transform: translateY(-4px) scale(1.06);
+    box-shadow:
+      0 16px 36px rgba(0, 0, 0, 0.65),
+      0 0 0 2px rgba(0, 212, 255, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+
+  /* ── views (full-stage panels) ────────────────────────────────────────── */
+  .view {
+    position: absolute; inset: 0;
+    background: var(--bg);
+    display: flex; flex-direction: column;
+  }
+  .view-head {
+    height: 52px;
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .view-head .back {
+    min-width: 88px; min-height: 40px;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--border); border-radius: 8px;
+    font-size: 14px;
+  }
+  .view-head h2 { font-size: 18px; font-weight: 600; }
+  .view-body {
+    flex: 1; padding: 16px;
+    display: flex; flex-direction: column; gap: 12px;
+    overflow: hidden;
+  }
+  .stub { color: var(--muted); margin: auto; text-align: center; }
+
+  /* ── list rows (NEARBY etc.) ──────────────────────────────────────────── */
+  .pager { margin-left: auto; color: var(--muted); font-size: 14px; }
+  .pager b { color: var(--text); }
+  .rows { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+  .row {
+    min-height: 100px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: grid;
+    grid-template-columns: 44px 1fr auto;
+    grid-template-rows: auto auto;
+    column-gap: 12px;
+    align-items: center;
+  }
+  .row .arrow {
+    grid-row: 1 / span 2;
+    font-size: 30px;
+    text-align: center;
+    color: var(--accent);
+    display: inline-block;
+  }
+  .row .name { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .name.visited { color: var(--muted); }
+  .row .name.visited::after { content: ' ✓'; color: var(--ok); }
+  .row .sub  { grid-column: 2; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .dist { grid-row: 1; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .row .cat  { grid-row: 2; grid-column: 3; font-size: 12px; text-align: right; }
+  .catdot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; vertical-align:middle; }
+  .nogps { color: var(--warn); font-size: 13px; text-align: center; padding: 4px; }
+
+  /* ── nearby mode toggle + AR strip ────────────────────────────────────── */
+  .mode-toggle {
+    margin-left: auto;
+    padding: 6px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    font-size: 13px; font-weight: 600;
+  }
+  #nearby-list, #nearby-ar { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #nearby-ar { position: relative; overflow: hidden; }
+  .ar-centerline {
+    position: absolute; left: 50%; top: 0; bottom: 0;
+    width: 2px; background: var(--accent); opacity: 0.4;
+    transform: translateX(-1px); pointer-events: none;
+  }
+  .ar-cone { position: absolute; inset: 0; }
+  .ar-poi {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 6px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    transition: transform 120ms ease-out, opacity 120ms ease-out;
+    white-space: nowrap;
+    will-change: transform, opacity;
+  }
+  .ar-poi .nm { font-weight: 600; }
+  .ar-poi .d  { font-size: 0.75em; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ar-poi.focused { outline: 3px solid var(--accent); outline-offset: -3px; background: rgba(0,212,255,0.12); }
+  /* `aimed` = your heading is within ±AIM_THRESHOLD of this POI's bearing.
+     Stacks on `focused`; signals "walk forward and you'll reach this one." */
+  .ar-poi.aimed {
+    outline: 3px solid var(--accent); outline-offset: -3px;
+    background: rgba(0,212,255,0.28);
+    box-shadow: 0 0 12px rgba(0,212,255,0.55);
+  }
+  .ar-poi.aimed .nm::after { content: ' →'; color: var(--accent); }
+  .ar-empty {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    color: var(--muted); font-size: 14px; text-align: center;
+  }
+  .ar-heading {
+    position: absolute; top: 8px; right: 8px;
+    color: var(--accent); font-size: 13px; font-weight: 600;
+    font-variant-numeric: tabular-nums; padding: 2px 8px;
+    background: rgba(0,0,0,0.6); border-radius: 6px;
+  }
+  /* ── AR banner + toolbar chips ────────────────────────────────────────── */
+  #ar-banner {
+    position: absolute; left: 50%; bottom: 8px;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    padding: 8px 14px;
+    background: rgba(0,0,0,0.7);
+    border: 1px solid var(--border); border-radius: 10px;
+    text-align: center; pointer-events: none;
+  }
+  #ar-banner .nm { font-size: 17px; font-weight: 700; color: var(--text); }
+  #ar-banner .ja { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+  #ar-banner .arrow { display: inline-block; font-size: 18px; color: var(--accent); margin-right: 6px; vertical-align: middle; }
+  .ar-count, .ar-unfocus {
+    padding: 6px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    font-size: 13px; font-weight: 600;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .ar-count .ticks { color: var(--accent); letter-spacing: 1px; font-size: 11px; }
+  .ar-count .shown { color: var(--muted); font-weight: 500; }
+
+  /* ── POI detail ───────────────────────────────────────────────────────── */
+  .detail-name { font-size: 22px; font-weight: 700; }
+  .detail-ja   { font-size: 16px; color: var(--muted); margin-top: 2px; }
+  .detail-line { font-size: 16px; }
+  .detail-line .arrow { display:inline-block; font-size: 22px; color: var(--accent); width: 28px; text-align:center; }
+  .detail-notes {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; font-size: 15px; line-height: 1.5; white-space: pre-wrap;
+    flex: 1; overflow: hidden;
+  }
+  .btn {
+    min-height: 88px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 17px; font-weight: 600;
+  }
+
+  /* ── objectives ───────────────────────────────────────────────────────── */
+  .obj-row {
+    min-height: 88px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px;
+    display: flex; align-items: center; gap: 14px;
+  }
+  .obj-row .chk { font-size: 26px; width: 32px; text-align: center; }
+  .obj-row .txt { flex: 1; font-size: 17px; font-weight: 500; }
+  .obj-row.done .txt { color: var(--muted); text-decoration: line-through; }
+  .obj-row.done .chk { color: var(--ok); }
+
+  /* ── convert ──────────────────────────────────────────────────────────── */
+  .conv-chips {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    padding: 4px 0;
+  }
+  .conv-chip {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 8px 14px; font-size: 18px; font-weight: 700; min-width: 90px; text-align: center;
+  }
+  .conv-arrow { font-size: 22px; color: var(--muted); }
+  .conv-swap {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 6px 10px; font-size: 18px;
+  }
+  .conv-display { text-align: center; padding: 4px 0; font-variant-numeric: tabular-nums; }
+  .conv-display .src { font-size: 28px; font-weight: 700; }
+  .conv-display .tgt { font-size: 20px; color: var(--accent); font-weight: 600; margin-top: 2px; }
+  .conv-rate { text-align: center; color: var(--muted); font-size: 12px; padding-bottom: 4px; }
+  .keypad {
+    display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(3, 1fr);
+    gap: 6px; flex: 1;
+  }
+  .key {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px; font-weight: 600;
+    min-height: 52px;
+  }
+  .key.fn { color: var(--muted); }
+
+  /* ── currency picker ──────────────────────────────────────────────────── */
+  .ccy-row {
+    min-height: 56px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 16px; display: flex; align-items: center; gap: 14px;
+  }
+  .ccy-row .code { font-size: 18px; font-weight: 700; min-width: 50px; }
+  .ccy-row .name { flex: 1; font-size: 14px; color: var(--muted); }
+
+  /* ── notes ────────────────────────────────────────────────────────────── */
+  .note-row {
+    min-height: 88px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px; display: flex; align-items: center; gap: 14px;
+  }
+  .note-row .pin { width: 24px; font-size: 18px; }
+  .note-row .ttl { flex: 1; font-size: 17px; font-weight: 600; }
+  .note-row .pre { color: var(--muted); font-size: 12px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note-reader {
+    flex: 1; overflow-y: auto; padding: 16px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    font-size: 17px; line-height: 1.7; white-space: pre-wrap; word-break: break-word;
+    scrollbar-width: none;
+  }
+  .note-reader::-webkit-scrollbar { display: none; }
+  .scroll-hint { text-align: center; color: var(--muted); font-size: 12px; }
+
+  /* ── brief ────────────────────────────────────────────────────────────── */
+  .brief-place { font-size: 20px; font-weight: 700; }
+  .brief-meta  { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .brief-content {
+    flex: 1; overflow-y: auto; padding: 14px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    font-size: 16px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+    scrollbar-width: none;
+  }
+  .brief-content::-webkit-scrollbar { display: none; }
+  .brief-sources {
+    font-size: 12px; color: var(--muted); padding: 6px 4px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .brief-loading {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px; color: var(--muted);
+  }
+  /* Scale picker (block / neighborhood / city) — shown before any fetch. */
+  .scale-picker {
+    flex: 1; display: grid; grid-template-columns: 1fr; gap: 12px;
+    padding: 8px 4px; align-content: center;
+  }
+  .scale-tile {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px 16px; display: flex; flex-direction: column; gap: 6px;
+    min-height: 88px;
+  }
+  .scale-tile .name { font-size: 18px; font-weight: 700; }
+  .scale-tile .hint { font-size: 13px; color: var(--muted); }
+  /* Category pills under the brief content. */
+  .cat-strip {
+    display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px;
+  }
+  .cat-pill {
+    flex: 1 1 calc(20% - 6px);
+    text-align: center; padding: 10px 4px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 20px;
+    font-size: 13px; font-weight: 600; min-width: 80px;
+  }
+  .cat-pill.active {
+    background: rgba(0, 212, 255, 0.15);
+    border-color: var(--accent); color: var(--accent);
+  }
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid var(--border); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── toast ────────────────────────────────────────────────────────────── */
+  #toast {
+    position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 10px 16px; font-size: 14px;
+    opacity: 0; transition: opacity 150ms; pointer-events: none;
+    max-width: 90%;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<div id="header">
+  <span id="clock">--:--</span>
+  <span id="dayof"></span>
+  <span class="grow"></span>
+  <span id="gps-pill"><span id="gps-label">GPS</span><span id="gps-dot"></span></span>
+</div>
+
+<div id="stage">
+  <!-- ── menu ──────────────────────────────────────────────────────────── -->
+  <div id="menu">
+    <div class="tile focusable" data-act="nearby"  ><span class="ico">📍</span><span class="lbl">NEARBY</span></div>
+    <div class="tile focusable" data-act="brief"   ><span class="ico">🤖</span><span class="lbl">BRIEF</span></div>
+    <div class="tile focusable" data-act="objectives"><span class="ico">✓</span><span class="lbl">OBJECTIVES</span></div>
+    <div class="tile focusable" data-act="convert" ><span class="ico">💴</span><span class="lbl">CONVERT</span></div>
+    <div class="tile focusable" data-act="notes"   ><span class="ico">📋</span><span class="lbl">NOTES</span></div>
+  </div>
+
+  <!-- ── views ─────────────────────────────────────────────────────────── -->
+  <div class="view" id="view-nearby" hidden>
+    <div class="view-head">
+      <div class="back focusable" data-back>← Back</div>
+      <h2>📍 Nearby</h2>
+      <div class="mode-toggle focusable" id="nearby-mode" data-act="nearby-toggle">🥽 AR</div>
+      <div class="ar-count focusable" id="ar-count" data-act="ar-count-adjust" hidden></div>
+      <div class="ar-unfocus focusable" id="ar-unfocus" data-act="ar-unfocus" hidden>↺ Unfocus</div>
+      <span class="pager" id="nearby-pager"></span>
+    </div>
+    <div class="view-body">
+      <div class="nogps" id="nearby-nogps" hidden>No GPS fix — showing all POIs unsorted</div>
+      <div id="nearby-list"><div class="rows" id="nearby-rows"></div></div>
+      <div id="nearby-ar" hidden>
+        <div class="ar-centerline"></div>
+        <div class="ar-cone" id="ar-cone"></div>
+        <div class="ar-empty" id="ar-empty" hidden></div>
+        <div class="ar-heading" id="ar-heading">—</div>
+        <div id="ar-banner" hidden><span class="arrow" data-brg="">↑</span><span class="nm"></span><span class="ja"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="view" id="view-poi-detail" hidden>
+    <div class="view-head"><div class="back focusable" data-back>← Back</div><h2>POI</h2></div>
+    <div class="view-body" id="poi-detail-body"></div>
+  </div>
+
+  <div class="view" id="view-brief" hidden>
+    <div class="view-head"><div class="back focusable" data-back>← Back</div><h2 id="brief-title">🤖 Where Am I?</h2></div>
+    <div class="view-body" id="brief-body"></div>
+  </div>
+
+  <div class="view" id="view-objectives" hidden>
+    <div class="view-head">
+      <div class="back focusable" data-back>← Back</div>
+      <h2>✓ Objectives</h2>
+      <span class="pager" id="objectives-pager"></span>
+    </div>
+    <div class="view-body">
+      <div class="rows" id="objectives-rows"></div>
+    </div>
+  </div>
+
+  <div class="view" id="view-convert" hidden>
+    <div class="view-head">
+      <div class="back focusable" data-back>← Back</div>
+      <h2>💴 Convert</h2>
+      <div class="conv-swap focusable" id="convert-swap" data-act="convert-swap">⇄</div>
+    </div>
+    <div class="view-body">
+      <div class="conv-chips">
+        <div class="conv-chip focusable" id="convert-src-chip" data-act="convert-pick-src">JPY</div>
+        <div class="conv-arrow">→</div>
+        <div class="conv-chip focusable" id="convert-tgt-chip" data-act="convert-pick-tgt">USD</div>
+      </div>
+      <div class="conv-display">
+        <div class="src" id="convert-src">0</div>
+        <div class="tgt" id="convert-tgt">0.00</div>
+      </div>
+      <div class="conv-rate" id="convert-rate"></div>
+      <div class="keypad" id="convert-keypad"></div>
+    </div>
+  </div>
+
+  <div class="view" id="view-currency-picker" hidden>
+    <div class="view-head">
+      <div class="back focusable" data-back>← Back</div>
+      <h2 id="picker-title">Pick currency</h2>
+      <span class="pager" id="picker-pager"></span>
+    </div>
+    <div class="view-body">
+      <div class="rows" id="picker-rows"></div>
+    </div>
+  </div>
+
+  <div class="view" id="view-notes" hidden>
+    <div class="view-head">
+      <div class="back focusable" data-back>← Back</div>
+      <h2>📋 Notes</h2>
+      <span class="pager" id="notes-pager"></span>
+    </div>
+    <div class="view-body">
+      <div class="rows" id="notes-rows"></div>
+    </div>
+  </div>
+
+  <div class="view" id="view-note-reader" hidden>
+    <div class="view-head">
+      <div class="back focusable" data-back>← Back</div>
+      <h2 id="note-reader-title">Note</h2>
+    </div>
+    <div class="view-body">
+      <div class="note-reader focusable" id="note-reader-content"></div>
+      <div class="scroll-hint" id="note-reader-hint"></div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+</div>
+
+<script>
+'use strict';
+/* ───────────────────────────────────────────────────────────────────────────
+   Architecture
+   ───────────
+   - state:     all data fetched from /api plus live gps fix
+   - DPAD:      keydown → moveFocus(dir) computes nearest visible .focusable
+                in that direction via bounding-rect geometry
+   - activate:  Enter on a .focusable runs its handler (data-act / data-back /
+                view-specific via the `actions` registry)
+   - backStack: Escape pops + runs the top close-handler. openView() pushes one.
+   - render*:   later phases add render functions that populate .view-body
+   ───────────────────────────────────────────────────────────────────────── */
+
+const $  = (sel, root=document) => root.querySelector(sel);
+const $$ = (sel, root=document) => [...root.querySelectorAll(sel)];
+
+const state = {
+  pois: [], objectives: [], notes: [], settings: {},
+  gps: { lat: null, lng: null, accuracy: null, heading: null, ts: 0 },
+  geoStatus: 'pending',   // 'pending' | 'ok' | 'error' | 'unsupported'
+  geoError: '',
+  geoBackoffMs: 10000,    // current retry delay, doubles to a 60s cap
+  geoRetryTimer: null,    // setTimeout handle for the next auto-retry
+  activeProfileId: null,  // last-seen profile; ensureFreshProfile() bumps state on change
+};
+
+/* ── data loading ─────────────────────────────────────────────────────── */
+// Bounce to the login page if the session cookie has expired mid-use, then
+// hang the current promise forever so callers don't keep running with a
+// rejected fetch. The browser navigates before the promise resolves.
+function redirectToLogin() {
+  location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+  return new Promise(() => {});
+}
+async function api(path, opts) {
+  const r = await fetch('/api/' + path, opts);
+  if (r.status === 401) return redirectToLogin();
+  if (!r.ok) throw new Error(path + ' → ' + r.status);
+  return r.status === 204 ? null : r.json();
+}
+async function loadAll() {
+  const [pois, objectives, notes, settings] = await Promise.all([
+    api('pois'), api('objectives'), api('notes'), api('settings'),
+  ]);
+  Object.assign(state, { pois, objectives, notes, settings });
+  updateHeader();
+}
+
+/* If the active profile on the server changed since we last looked, drop all
+ * cached per-profile UI state and reload. Called from openView() so the glasses
+ * pick up phone-side profile switches the next time the user opens any tile.
+ * Silent on network failure — keep showing what we have. */
+async function ensureFreshProfile() {
+  let id;
+  try { ({ id } = await api('active-profile')); }
+  catch { return; }
+  if (state.activeProfileId && id !== state.activeProfileId) {
+    for (const k of Object.keys(briefByKey)) delete briefByKey[k];
+    nearbyPage = 0; objectivesPage = 0; notesPage = 0;
+    focusedPoiId = null;
+    briefScale = null; briefCategory = 'general';
+    // New profile may have different home/trip currencies — force convert defaults
+    // to be re-read from settings on next open.
+    renderers.convert._inited = false;
+    convertAmount = '';
+    try { await loadAll(); } catch (e) { toast('Reload failed: ' + e.message); }
+  }
+  state.activeProfileId = id;
+}
+
+/* ── geo utilities ────────────────────────────────────────────────────── */
+const R_EARTH = 6371000;
+const toRad = (d) => d * Math.PI / 180;
+
+/** Great-circle distance in metres. */
+function haversine(lat1, lon1, lat2, lon2) {
+  const dφ = toRad(lat2 - lat1), dλ = toRad(lon2 - lon1);
+  const a = Math.sin(dφ/2)**2 +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dλ/2)**2;
+  return R_EARTH * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+/** Initial bearing in degrees, 0..360, from point 1 toward point 2. */
+function bearing(lat1, lon1, lat2, lon2) {
+  const φ1 = toRad(lat1), φ2 = toRad(lat2), dλ = toRad(lon2 - lon1);
+  const y = Math.sin(dλ) * Math.cos(φ2);
+  const x = Math.cos(φ1)*Math.sin(φ2) - Math.sin(φ1)*Math.cos(φ2)*Math.cos(dλ);
+  return (Math.atan2(y, x) * 180/Math.PI + 360) % 360;
+}
+function fmtDist(m) {
+  if (m == null || !isFinite(m)) return '—';
+  if (m < 1000)  return Math.round(m) + 'm';
+  if (m < 10000) return (m/1000).toFixed(1) + 'km';
+  return Math.round(m/1000) + 'km';
+}
+const CARDINALS = ['N','NE','E','SE','S','SW','W','NW'];
+const cardinal = (deg) => CARDINALS[Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+
+/** Rotate every .arrow[data-brg] so it points at its bearing relative to the
+ *  current device heading. Call after rendering arrows and on heading change. */
+function updateArrows() {
+  const h = (typeof state.gps.heading === 'number') ? state.gps.heading : 0;
+  for (const el of $$('.arrow[data-brg]')) {
+    const brg = parseFloat(el.dataset.brg);
+    if (!isFinite(brg)) { el.style.opacity = '0.3'; el.style.transform = ''; continue; }
+    el.style.opacity = '';
+    el.style.transform = `rotate(${((brg - h) + 360) % 360}deg)`;
+  }
+}
+
+const CAT_EMOJI = { dining:'🍜', activity:'🎯', shopping:'🛍️', temple:'⛩️',
+                    nightlife:'🍸', transport:'🚆', lodging:'🏨', other:'📌' };
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => (
+    {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+/* ── header ───────────────────────────────────────────────────────────── */
+function updateHeader() {
+  const now = new Date();
+  $('#clock').textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+  const s = state.settings;
+  if (s.tripStartDate && s.tripEndDate) {
+    const start = new Date(s.tripStartDate + 'T00:00:00');
+    const end   = new Date(s.tripEndDate   + 'T00:00:00');
+    const total = Math.round((end - start) / 86400000) + 1;
+    const day   = Math.floor((now - start) / 86400000) + 1;
+    $('#dayof').textContent = (day >= 1 && day <= total) ? `Day ${day}/${total}` : `Trip ${s.tripStartDate}`;
+  } else {
+    $('#dayof').textContent = '';
+  }
+
+  const pill  = $('#gps-pill');
+  const dot   = $('#gps-dot');
+  const label = $('#gps-label');
+  const age   = Date.now() - state.gps.ts;
+  const fresh = state.geoStatus === 'ok' && age < 30000;
+  const stale = state.geoStatus === 'ok' && age >= 30000;
+
+  // Dot colour only reflects age when we actually trust the fix (status='ok').
+  // Any non-ok state falls back to the default red.
+  if (state.geoStatus === 'ok' && state.gps.ts) {
+    dot.className = age < 30000 ? 'ok' : age < 300000 ? 'warn' : '';
+  } else {
+    dot.className = '';
+  }
+
+  if (state.geoStatus === 'unsupported')  label.textContent = 'GPS · unsupported';
+  else if (state.geoStatus === 'error')   label.textContent = `GPS · ${state.geoError}`;
+  else if (state.geoStatus === 'pending') label.textContent = state.gps.ts ? 'GPS · …' : 'GPS · Enable';
+  else if (stale)                         label.textContent = 'GPS · stale';
+  else                                    label.textContent = 'GPS';
+
+  // Pill is tappable (focusable) whenever GPS isn't fresh-ok and there's
+  // something a user gesture can actually do. 'unsupported' is informational.
+  const shouldFocus = !fresh && state.geoStatus !== 'unsupported';
+  if (shouldFocus) {
+    pill.classList.add('focusable');
+    pill._activate = retryGeo;
+  } else {
+    pill.classList.remove('focusable');
+    pill._activate = null;
+    // If we just yanked focusability out from under the cursor, hand focus
+    // off to whatever else is on screen so DPAD nav keeps working.
+    if (currentFocus === pill) {
+      pill.classList.remove('focused');
+      currentFocus = null;
+      const all = focusables();
+      if (all.length) setFocus(all[0]);
+    }
+  }
+}
+setInterval(updateHeader, 1000);
+
+/* ── focus management ─────────────────────────────────────────────────── */
+let currentFocus = null;
+
+function focusables() {
+  return $$('.focusable').filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  });
+}
+function setFocus(el) {
+  if (currentFocus) currentFocus.classList.remove('focused');
+  currentFocus = el || null;
+  if (currentFocus) {
+    currentFocus.classList.add('focused');
+    currentFocus.scrollIntoView({ block: 'nearest' });
+  }
+}
+function center(el) {
+  const r = el.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+/** Move focus to the nearest visible focusable in the given direction.
+ *  Two passes: first only consider candidates that overlap the source on the
+ *  cross axis (so a same-row sibling beats a diagonal neighbor); if none
+ *  overlap, fall back to scoring all in-direction candidates. Score within
+ *  each pass = on-axis distance + 2× off-axis distance. */
+function moveFocus(dir) {
+  const all = focusables();
+  if (!all.length) return;
+  if (!currentFocus || !all.includes(currentFocus)) { setFocus(all[0]); return; }
+
+  const srcRect = currentFocus.getBoundingClientRect();
+  const c = center(currentFocus);
+  const horiz = dir === 'left' || dir === 'right';
+  const overlaps = (r) => horiz
+    ? r.bottom > srcRect.top && r.top < srcRect.bottom
+    : r.right  > srcRect.left && r.left < srcRect.right;
+
+  const scoreFor = (el) => {
+    const e = center(el);
+    const dx = e.x - c.x, dy = e.y - c.y;
+    let primary, cross;
+    if (dir === 'down')       { if (dy <=  2) return null; primary =  dy; cross = Math.abs(dx); }
+    else if (dir === 'up')    { if (dy >= -2) return null; primary = -dy; cross = Math.abs(dx); }
+    else if (dir === 'right') { if (dx <=  2) return null; primary =  dx; cross = Math.abs(dy); }
+    else if (dir === 'left')  { if (dx >= -2) return null; primary = -dx; cross = Math.abs(dy); }
+    else return null;
+    return primary + cross * 2;
+  };
+
+  let best = null, bestScore = Infinity;
+  for (const requireOverlap of [true, false]) {
+    for (const el of all) {
+      if (el === currentFocus) continue;
+      if (requireOverlap && !overlaps(el.getBoundingClientRect())) continue;
+      const s = scoreFor(el);
+      if (s != null && s < bestScore) { bestScore = s; best = el; }
+    }
+    if (best) break;
+  }
+  if (best) setFocus(best);
+}
+
+/* ── back stack & dpad intercepts ─────────────────────────────────────── */
+/* Back stack
+ *
+ * Meta glasses' Back gesture fires `Escape` keydown — the OS may ALSO
+ * attempt its own back navigation after, which can exit the webview.
+ * Defence-in-depth:
+ *   1. Escape → goBack() runs the closer + preventDefault. Capture-phase
+ *      listener so we beat any webview-default handler.
+ *   2. A sentinel history entry pushed at boot — and re-pushed on every
+ *      popstate — absorbs any OS-side history.back() so the app doesn't exit.
+ *      popstate itself never touches backStack; goBack/Escape owns that.
+ */
+const backStack = [];
+function pushBack(fn) { backStack.push(fn); }
+function goBack()    { if (backStack.length) backStack.pop()(); }
+
+history.pushState({ app: 'sentinel' }, '');
+window.addEventListener('popstate', () => {
+  // Re-pad history so the next OS-side back doesn't exit the webview.
+  history.pushState({ app: 'sentinel' }, '');
+});
+
+/** Per-direction handlers a view can install to claim arrow keys before
+ *  spatial nav runs (e.g. NEARBY uses left/right for paging). Handler
+ *  returns true if it consumed the key. openLayer saves/restores these. */
+const dpadIntercept = { up:null, down:null, left:null, right:null };
+
+/* ── view open/close ──────────────────────────────────────────────────── */
+/** Show viewEl on top of whatever is currently visible; push a closer that
+ *  restores prior visibility, focus, and dpad intercepts. */
+function openLayer(viewEl, { render, onClose } = {}) {
+  const prevFocus = currentFocus;
+  const prevIntercept = { ...dpadIntercept };
+  const prevVisible = $$('#stage > #menu:not([hidden]), #stage > .view:not([hidden])');
+
+  prevVisible.forEach(el => { el.hidden = true; });
+  for (const k in dpadIntercept) dpadIntercept[k] = null;
+  viewEl.hidden = false;
+  if (render) render();
+  // Renderer may have set focus itself (e.g. BRIEF focuses the content panel);
+  // only fall back to first-focusable if it didn't.
+  if (!viewEl.contains(currentFocus)) setFocus($('.focusable', viewEl));
+
+  pushBack(() => {
+    viewEl.hidden = true;
+    prevVisible.forEach(el => { el.hidden = false; });
+    Object.assign(dpadIntercept, prevIntercept);
+    setFocus(prevFocus);
+    if (onClose) onClose();
+  });
+}
+function openView(name) {
+  const v = $('#view-' + name);
+  if (!v) return;
+  openLayer(v, { render: renderers[name] });
+  // Fire-and-forget: if the profile changed phone-side, this swaps in the new
+  // data and re-renders the view (a re-open after the refresh shows fresh data
+  // even if this first open showed the old data for a beat).
+  ensureFreshProfile().then(() => {
+    if (!v.hidden && renderers[name]) renderers[name]();
+  });
+}
+
+/** Per-view render functions; phases 4-8 populate this. */
+const renderers = {};
+
+/* ── NEARBY ───────────────────────────────────────────────────────────── */
+const NEARBY_PER_PAGE = 4;
+let nearbyPage = 0;
+let nearbyMode = 'list';           // 'list' | 'ar' — reset to 'list' on open
+let focusedPoiId = null;           // when set, both list + AR show only this POI
+const AR_COUNT_TICKS = [3, 5, 7, 10, 15, 20, Infinity];
+let arMaxCount = 10;               // persists across NEARBY re-opens; resets on reload
+// ±10° — matches the Meta Ray-Ban Display's ~20° virtual-image FOV, so a card
+// at the strip's edge sits at the edge of what the user actually sees. Trade:
+// fewer POIs on-screen at once, but labels are an honest overlay of reality.
+const AR_FOV_DEG = 20;
+const AR_AIM_DEG = 3;              // |rel| below this triggers the "aimed" highlight
+const AR_PAD_X = 32;               // px margin from container edges
+
+function arCountLabel(shown) {
+  const n = arMaxCount;
+  const idx = AR_COUNT_TICKS.indexOf(n);
+  const dots = AR_COUNT_TICKS.map((_, i) => i <= idx ? '●' : '○').join('');
+  const maxStr = n === Infinity ? 'Max All' : 'Max ' + n;
+  // "· X shown" disambiguates the cap from the actual count — without it, a
+  // cap of 10 looks unresponsive when only 4 POIs are in the FOV.
+  const shownStr = shown != null ? ` <span class="shown">· ${shown} shown</span>` : '';
+  return `<span class="ticks">${dots}</span>${maxStr}${shownStr}`;
+}
+
+renderers.nearby = function () {
+  $('#nearby-mode').textContent = nearbyMode === 'list' ? '🥽 AR' : '📋 List';
+  $('#nearby-list').hidden = nearbyMode !== 'list';
+  $('#nearby-ar').hidden   = nearbyMode !== 'ar';
+  // Toolbar chips: AR-only N adjuster, plus an Unfocus button whenever a POI
+  // is locked. Unfocus is the only way out — Back gesture is unreliable on the
+  // glasses (see feedback-glasses-back-gesture memory), so it stays reachable
+  // in both list + AR mode.
+  const arCount = $('#ar-count');
+  arCount.hidden = nearbyMode !== 'ar' || focusedPoiId != null;
+  arCount.innerHTML = arCountLabel();
+  $('#ar-unfocus').hidden = focusedPoiId == null;
+  if (nearbyMode === 'ar') return renderers.nearbyAR();
+  return renderNearbyList();
+};
+
+function renderNearbyList() {
+  // Preserve row-focus position across re-renders (paging, GPS updates).
+  const oldRows = $$('#nearby-rows .row');
+  const wasRowIdx = oldRows.includes(currentFocus) ? oldRows.indexOf(currentFocus) : -1;
+
+  const g = state.gps;
+  const haveFix = g.lat != null;
+  $('#nearby-nogps').hidden = haveFix;
+
+  // Annotate each POI with live distance/bearing, then sort nearest-first.
+  // Focus mode pares the list to just the locked POI (still tappable for detail).
+  const pois = focusedPoiId != null
+    ? state.pois.filter(p => p.id === focusedPoiId)
+    : state.pois;
+  const list = pois.map(p => {
+    const dist = haveFix ? haversine(g.lat, g.lng, p.lat, p.lng) : null;
+    const brg  = haveFix ? bearing(g.lat, g.lng, p.lat, p.lng)   : null;
+    return { ...p, _dist: dist, _brg: brg };
+  });
+  if (haveFix) list.sort((a, b) => a._dist - b._dist);
+  else list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+  const pages = Math.max(1, Math.ceil(list.length / NEARBY_PER_PAGE));
+  nearbyPage = Math.min(Math.max(0, nearbyPage), pages - 1);
+  const slice = list.slice(nearbyPage * NEARBY_PER_PAGE, (nearbyPage + 1) * NEARBY_PER_PAGE);
+
+  $('#nearby-pager').innerHTML = pages > 1
+    ? `◀ <b>${nearbyPage + 1}</b>/${pages} ▶`
+    : `${list.length} POIs`;
+
+  const rowsEl = $('#nearby-rows');
+  rowsEl.innerHTML = '';
+  for (const p of slice) {
+    const row = document.createElement('div');
+    row.className = 'row focusable';
+    row.innerHTML = `
+      <span class="arrow" data-brg="${p._brg ?? ''}">↑</span>
+      <span class="name ${p.visited ? 'visited' : ''}">${esc(p.name)}</span>
+      <span class="dist">${fmtDist(p._dist)}</span>
+      <span class="sub">${esc(p.nameJa || '')}</span>
+      <span class="cat"><span class="catdot" style="background:var(--cat-${p.category})"></span>${CAT_EMOJI[p.category]||'📌'} ${esc(p.category)}</span>`;
+    row._activate = () => openPoiDetail(p);
+    rowsEl.appendChild(row);
+  }
+  if (!slice.length) rowsEl.innerHTML = '<div class="stub">No POIs. Add some in /admin.</div>';
+  updateArrows();
+
+  // Restore focus to the same row index if we just rebuilt under the user.
+  if (wasRowIdx >= 0) {
+    const newRows = $$('#nearby-rows .row');
+    setFocus(newRows[Math.min(wasRowIdx, newRows.length - 1)] || $('#view-nearby .back'));
+  }
+
+  // Left/Right page the POI list — but only when focus is *inside* the row
+  // area. Toolbar focus (Back, AR toggle) needs L/R for spatial nav to the
+  // sibling button, so fall through to moveFocus there.
+  dpadIntercept.left = () => {
+    if (!rowsEl.contains(currentFocus)) return false;
+    if (nearbyPage > 0) { nearbyPage--; renderers.nearby(); }
+    return true;
+  };
+  dpadIntercept.right = () => {
+    if (!rowsEl.contains(currentFocus)) return false;
+    if (nearbyPage < pages-1) { nearbyPage++; renderers.nearby(); }
+    return true;
+  };
+}
+
+renderers.nearbyAR = function () {
+  const cone = $('#ar-cone');
+  const empty = $('#ar-empty');
+  const headingEl = $('#ar-heading');
+  const banner = $('#ar-banner');
+  const g = state.gps;
+  const haveFix = g.lat != null;
+  const haveHeading = typeof g.heading === 'number';
+
+  $('#nearby-nogps').hidden = haveFix;
+  $('#nearby-pager').textContent = '';
+
+  // No GPS → can't compute bearings/distances; show empty state.
+  if (!haveFix || !haveHeading) {
+    cone.innerHTML = '';
+    empty.hidden = false;
+    empty.textContent = !haveFix
+      ? '📡 Waiting for GPS…'
+      : '🧭 No compass data';
+    headingEl.textContent = '—';
+    banner.hidden = true;
+    if (!$('#ar-count').hidden) $('#ar-count').innerHTML = arCountLabel(0);
+    // Don't claim L/R — back button + toggle are still reachable.
+    dpadIntercept.left = dpadIntercept.right = dpadIntercept.up = dpadIntercept.down = null;
+    return;
+  }
+
+  const h = g.heading;
+  headingEl.textContent = `${Math.round(h)}° ${cardinal(h)}`;
+
+  // Compute relative bearing + project visible POIs onto the strip.
+  const W = cone.clientWidth || 568;
+  const usableW = W - AR_PAD_X * 2;
+  const items = [];
+  if (focusedPoiId != null) {
+    // Focus mode: always render the locked POI, even if it's behind us.
+    const p = state.pois.find(x => x.id === focusedPoiId);
+    if (p) {
+      const dist = haversine(g.lat, g.lng, p.lat, p.lng);
+      const brg  = bearing(g.lat, g.lng, p.lat, p.lng);
+      const rel = ((brg - h + 540) % 360) - 180;
+      items.push({ poi: p, dist, brg, rel });
+    }
+  } else {
+    for (const p of state.pois) {
+      const dist = haversine(g.lat, g.lng, p.lat, p.lng);
+      const brg  = bearing(g.lat, g.lng, p.lat, p.lng);
+      // rel ∈ (-180, 180]
+      const rel = ((brg - h + 540) % 360) - 180;
+      if (Math.abs(rel) > AR_FOV_DEG / 2) continue;
+      items.push({ poi: p, dist, brg, rel });
+    }
+    // Closest-N cap: keep the nearest arMaxCount by distance, then re-sort by
+    // |rel| so centerline auto-focus still picks the most centered card.
+    if (Number.isFinite(arMaxCount) && items.length > arMaxCount) {
+      items.sort((a, b) => a.dist - b.dist);
+      items.length = arMaxCount;
+    }
+  }
+  items.sort((a, b) => Math.abs(a.rel) - Math.abs(b.rel));
+
+  // Refresh the chip with the actual rendered count so "Max 10 · 4 shown" is
+  // visible when the cap exceeds the FOV's candidates. (renderers.nearby
+  // already sized it with no shown-count for the initial paint.)
+  if (!$('#ar-count').hidden) $('#ar-count').innerHTML = arCountLabel(items.length);
+
+  // Persist cards across renders (keyed by POI id) so the CSS transition
+  // on `.ar-poi` glides between heading ticks instead of teleporting.
+  empty.hidden = items.length > 0;
+  if (!items.length) empty.textContent = focusedPoiId != null
+    ? '↺ Focused POI unavailable'
+    : '↻ Turn around — no POIs in view';
+
+  // Stable per-POI key for DOM dedup. Falls back to a synthetic if `id` is
+  // missing — without this, undefined ids collapse into the string "undefined"
+  // in dataset attributes but stay as the value `undefined` in the Set, so the
+  // cleanup pass below silently removes every newly-created card.
+  const keyFor = (p) => p.id || `anon:${p.lat},${p.lng},${p.name}`;
+
+  const focused = items[0]; // auto-track: nearest to centerline wins focus
+  const focusedKey = focused ? keyFor(focused.poi) : null;
+  const seenKeys = new Set();
+  for (const { poi, dist, rel } of items) {
+    const key = keyFor(poi);
+    seenKeys.add(key);
+    // Horizontal position from FOV-mapped relative bearing.
+    // In focus mode the locked POI may be outside the FOV — clamp to the edge
+    // so it still appears on-screen, and the banner arrow shows true direction.
+    const inFOV = Math.abs(rel) <= AR_FOV_DEG / 2;
+    const x = inFOV
+      ? (rel / (AR_FOV_DEG / 2)) * (usableW / 2)
+      : Math.sign(rel) * (usableW / 2);
+    // Size: closer = bigger. Log falloff so 100m and 200m feel distinct,
+    // but 5km and 10km don't differ much. Clamp to readable range.
+    const size = Math.max(10, Math.min(28, 28 * Math.sqrt(200 / Math.max(dist, 200))));
+    // Fade near FOV edges so cards don't pop in/out.
+    const edge = Math.abs(rel) / (AR_FOV_DEG / 2);
+    const opacity = inFOV ? Math.max(0.25, 1 - edge * edge * 0.7) : 0.5;
+
+    let el = cone.querySelector(`.ar-poi[data-poi-id="${CSS.escape(key)}"]`);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'ar-poi focusable';
+      el.dataset.poiId = key;
+      el.innerHTML = `
+        <span class="nm">${CAT_EMOJI[poi.category] || '📌'} ${esc(poi.name)}</span>
+        <span class="d">${fmtDist(dist)}</span>`;
+      cone.appendChild(el);
+    } else {
+      const d = el.querySelector('.d');
+      if (d) d.textContent = fmtDist(dist);
+    }
+    // Tap opens the POI detail view (matches list-mode tap). Locking focus
+    // onto a POI is done from the detail view's "🎯 Focus in AR" button.
+    el._activate = () => openPoiDetail(poi);
+    el.style.fontSize = size + 'px';
+    el.style.opacity = opacity;
+    el.style.transform = `translate(calc(-50% + ${x}px), -50%)`;
+    // Closer → higher z-index so near cards sit in front of far ones.
+    el.style.zIndex = Math.max(1, Math.round(100000 - Math.min(99999, dist)));
+    el.classList.toggle('aimed', Math.abs(rel) < AR_AIM_DEG);
+  }
+  // Drop cards whose POI fell out of FOV. If the dropped card holds focus,
+  // null currentFocus so the auto-track block below snaps onto the new
+  // centered card — otherwise `currentFocus` would stay pinned to a detached
+  // element and Enter would re-fire its stale `_activate`.
+  for (const el of cone.querySelectorAll('.ar-poi')) {
+    if (!seenKeys.has(el.dataset.poiId)) {
+      if (currentFocus === el) currentFocus = null;
+      el.remove();
+    }
+  }
+
+  // Auto-track the centered POI. Important: don't steal focus from the
+  // toolbar (back / mode-toggle / pager) if the user navigated up to it.
+  if (focused) {
+    const ar = $('#nearby-ar');
+    if (!currentFocus || ar.contains(currentFocus) || currentFocus === document.body) {
+      const el = cone.querySelector(`.ar-poi[data-poi-id="${CSS.escape(focusedKey)}"]`);
+      if (el) setFocus(el);
+    }
+    // Update .focused class for non-focused renders (heading change while
+    // toolbar has focus).
+    for (const el of cone.querySelectorAll('.ar-poi')) {
+      el.classList.toggle('focused', el.dataset.poiId === focusedKey);
+    }
+  }
+
+  // Banner: full name + nameJa of the auto-tracked (or locked) POI.
+  if (focused) {
+    banner.hidden = false;
+    banner.querySelector('.arrow').dataset.brg = focused.brg;
+    banner.querySelector('.nm').textContent = (CAT_EMOJI[focused.poi.category] || '📌') + ' ' + focused.poi.name;
+    const jaEl = banner.querySelector('.ja');
+    jaEl.textContent = focused.poi.nameJa || '';
+    jaEl.style.display = focused.poi.nameJa ? 'block' : 'none';
+    updateArrows();
+  } else {
+    banner.hidden = true;
+  }
+
+  // AR cards eat L/R so spatial nav doesn't fight auto-track. The Max chip
+  // is in the toolbar (outside #nearby-ar) so its L/R falls through to
+  // spatial nav — the user navigates back to the AR toggle without ratcheting
+  // the cap. Cap adjustment is Enter-only (cycles forward with wrap, see the
+  // 'ar-count-adjust' action).
+  const arEl = $('#nearby-ar');
+  dpadIntercept.left = dpadIntercept.right = () => arEl.contains(currentFocus);
+  dpadIntercept.up = dpadIntercept.down = null;
+};
+
+function openPoiDetail(poi) {
+  openLayer($('#view-poi-detail'), {
+    render: () => renderPoiDetail(poi),
+    onClose: () => renderers.nearby(),  // distances/visited may have changed
+  });
+}
+
+function renderPoiDetail(poi) {
+  const g = state.gps;
+  const haveFix = g.lat != null;
+  const dist = haveFix ? haversine(g.lat, g.lng, poi.lat, poi.lng) : null;
+  const brg  = haveFix ? bearing(g.lat, g.lng, poi.lat, poi.lng)   : null;
+
+  $('#view-poi-detail h2').textContent = CAT_EMOJI[poi.category] + ' ' + poi.category;
+  const body = $('#poi-detail-body');
+  body.innerHTML = `
+    <div>
+      <div class="detail-name">${esc(poi.name)}</div>
+      ${poi.nameJa ? `<div class="detail-ja">${esc(poi.nameJa)}</div>` : ''}
+    </div>
+    <div class="detail-line">
+      <span class="arrow" data-brg="${brg ?? ''}">↑</span>
+      <b>${fmtDist(dist)}</b> ${brg==null ? '' : cardinal(brg)}
+      <span style="color:var(--muted); margin-left:12px">${poi.lat.toFixed(4)}, ${poi.lng.toFixed(4)}</span>
+    </div>
+    <div class="detail-notes">${esc(poi.notes || '(no notes)')}</div>
+    <div class="btn focusable" id="poi-visit-btn">${poi.visited ? '✓ Visited — undo' : '☐ Mark Visited'}</div>
+    <div class="btn focusable" id="poi-focus-btn">${focusedPoiId === poi.id ? '↺ Unfocus' : '🎯 Focus in AR'}</div>`;
+  updateArrows();
+
+  $('#poi-visit-btn')._activate = async () => {
+    try {
+      const updated = await api('pois/' + poi.id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visited: !poi.visited }),
+      });
+      // Reflect locally so STATS / NEARBY stay in sync without a full reload.
+      const local = state.pois.find(x => x.id === poi.id);
+      if (local) local.visited = updated.visited;
+      poi = { ...poi, visited: updated.visited };
+      renderPoiDetail(poi);
+      setFocus($('#poi-visit-btn'));
+      toast(updated.visited ? 'Marked visited' : 'Unmarked');
+    } catch (e) { toast('Error: ' + e.message); }
+  };
+
+  $('#poi-focus-btn')._activate = () => {
+    const wasFocused = focusedPoiId === poi.id;
+    if (wasFocused) {
+      focusedPoiId = null;
+    } else {
+      focusedPoiId = poi.id;
+      nearbyMode = 'ar';
+    }
+    // Pop the detail layer; its onClose re-renders NEARBY with the new state.
+    goBack();
+    // openLayer's closer restored focus to the row/card we came from. If that
+    // row is now in the hidden list (we just switched to AR), force focus
+    // somewhere sensible so the user isn't stranded on an invisible element.
+    if (!wasFocused) {
+      const card = $('#ar-cone').querySelector(`.ar-poi[data-poi-id="${CSS.escape(poi.id)}"]`);
+      if (card) setFocus(card);
+    } else {
+      setFocus($('#nearby-mode'));
+    }
+  };
+}
+
+/* ── BRIEF (Where Am I?) ──────────────────────────────────────────────── */
+/* ── BRIEF ─────────────────────────────────────────────────────────────
+ * Two-step flow:
+ *   1. Scale picker (block / neighborhood / city) — no API call yet.
+ *   2. Brief content + 5 category pills.
+ * Picks reset to step 1 each time BRIEF is re-opened.
+ */
+let briefScale = null;             // 'block' | 'neighborhood' | 'city'
+let briefCategory = 'general';     // current lens
+const briefByKey = {};             // '${scale}|${category}' → last result, instant re-tap
+
+const SCALES = [
+  { id: 'block',        name: 'Immediate Surroundings', hint: 'What\'s right here on this block' },
+  { id: 'neighborhood', name: 'Neighborhood',           hint: 'The area you\'re walking through' },
+  { id: 'city',         name: 'City',                   hint: 'The wider city you\'re in' },
+];
+const CATEGORIES = [
+  { id: 'general',  label: 'Overview' },
+  { id: 'history',  label: 'History' },
+  { id: 'places',   label: 'Cool Places' },
+  { id: 'dining',   label: 'Dining' },
+  { id: 'shopping', label: 'Shopping' },
+  { id: 'news',     label: 'News' },
+];
+
+renderers.brief = function () {
+  // Always open on the scale picker — user re-picks scale each session.
+  briefScale = null;
+  briefCategory = 'general';
+  renderScalePicker();
+};
+
+function renderScalePicker() {
+  const body = $('#brief-body');
+  body.innerHTML = `<div class="scale-picker">${
+    SCALES.map(s => `
+      <div class="scale-tile focusable" data-scale="${s.id}">
+        <div class="name">${esc(s.name)}</div>
+        <div class="hint">${esc(s.hint)}</div>
+      </div>`).join('')
+  }</div>`;
+  // No leftover dpad intercepts from a previous brief view.
+  dpadIntercept.up = dpadIntercept.down = null;
+  for (const el of $$('.scale-tile')) {
+    el._activate = () => {
+      briefScale = el.dataset.scale;
+      briefCategory = 'general';
+      // Push a layer so the Back gesture returns to the picker instead of
+      // skipping straight to the menu.
+      pushBack(() => {
+        briefScale = null;
+        briefCategory = 'general';
+        renderScalePicker();
+      });
+      fetchBrief(false);
+    };
+  }
+  setFocus($('.scale-tile'));
+}
+
+async function fetchBrief(force) {
+  const body = $('#brief-body');
+  const g = state.gps;
+
+  if (g.lat == null) {
+    body.innerHTML = '<div class="brief-loading"><div>📡</div>Waiting for GPS…</div>';
+    return;
+  }
+
+  // Cache check on client first — instant re-tap of an already-seen category.
+  const key = `${briefScale}|${briefCategory}`;
+  if (!force && briefByKey[key]) { renderBriefResult(briefByKey[key]); return; }
+
+  body.innerHTML = `
+    <div class="brief-loading">
+      <div class="spinner"></div>
+      <div>${force ? 'Regenerating…' : 'Generating brief…'}</div>
+      <div style="font-size:12px">${esc(briefScale)} · ${esc(briefCategory)}</div>
+      <div style="font-size:12px">${g.lat.toFixed(4)}, ${g.lng.toFixed(4)}</div>
+    </div>`;
+
+  try {
+    const res = await fetch('/api/brief', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: g.lat, lng: g.lng, scale: briefScale, category: briefCategory, force }),
+    });
+    if (res.status === 401) return redirectToLogin();
+    const data = await res.json();
+    if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
+    briefByKey[key] = data;
+    if (!$('#view-brief').hidden) renderBriefResult(data);
+  } catch (e) {
+    if ($('#view-brief').hidden) return;
+    let msg = e.message;
+    if (e.status === 503) msg = 'API key not set.\nAdd ANTHROPIC_API_KEY to .env on the server.';
+    else if (e.status === 403) msg = 'Briefs are disabled.\nEnable in /admin → Settings.';
+    body.innerHTML = `
+      <div class="brief-loading" style="color:var(--err)">
+        <div>⚠️</div>
+        <div style="white-space:pre-line;text-align:center">${esc(msg)}</div>
+      </div>
+      <div class="btn focusable" id="brief-retry">↻ Retry</div>`;
+    $('#brief-retry')._activate = () => fetchBrief(false);
+    setFocus($('#brief-retry'));
+  }
+}
+
+function renderBriefResult(b) {
+  const body = $('#brief-body');
+  const hosts = (b.sources || []).map(s => {
+    try { return new URL(s.url).hostname.replace(/^www\./, ''); }
+    catch { return s.url; }
+  });
+  const cachedTag = b.cached
+    ? ` · cached ${Math.round((Date.now() - b.createdAt) / 60000)}m ago`
+    : '';
+  const placeLine = b.scale === 'city'
+    ? `📍 ${esc(b.city)}`
+    : `📍 ${esc(b.placeName)}`;
+
+  body.innerHTML = `
+    <div>
+      <div class="brief-place">${placeLine}</div>
+      <div class="brief-meta">${esc(b.scale)} · ${esc(b.city)}${cachedTag}</div>
+    </div>
+    <div class="brief-content focusable" id="brief-content">${esc(b.content)}</div>
+    <div class="brief-sources">${hosts.length ? '🔗 ' + hosts.slice(0, 3).join(' · ') : ''}</div>
+    <div class="cat-strip">
+      ${CATEGORIES.map(c => `
+        <div class="cat-pill focusable${c.id === briefCategory ? ' active' : ''}" data-cat="${c.id}">${esc(c.label)}</div>
+      `).join('')}
+    </div>
+    <div class="btn focusable" id="brief-refresh" style="margin-top:6px">↻ Refresh</div>`;
+
+  // Scroll handling — same pattern as the note reader.
+  const c = $('#brief-content');
+  const STEP = 120;
+  dpadIntercept.down = () => {
+    if (currentFocus === c && c.scrollTop + c.clientHeight < c.scrollHeight - 2) {
+      c.scrollTop = Math.min(c.scrollTop + STEP, c.scrollHeight); return true;
+    }
+    return false;
+  };
+  dpadIntercept.up = () => {
+    if (currentFocus === c && c.scrollTop > 0) { c.scrollTop = Math.max(0, c.scrollTop - STEP); return true; }
+    return false;
+  };
+
+  for (const el of $$('.cat-pill')) {
+    el._activate = () => {
+      if (el.dataset.cat === briefCategory) return;
+      briefCategory = el.dataset.cat;
+      fetchBrief(false);
+    };
+  }
+  $('#brief-refresh')._activate = () => {
+    delete briefByKey[`${briefScale}|${briefCategory}`];
+    fetchBrief(true);
+  };
+
+  setFocus(c);
+}
+
+/* ── OBJECTIVES ───────────────────────────────────────────────────────── */
+const OBJECTIVES_PER_PAGE = 5;
+let objectivesPage = 0;
+
+renderers.objectives = function () {
+  const oldRows = $$('#objectives-rows .obj-row');
+  const wasIdx = oldRows.includes(currentFocus) ? oldRows.indexOf(currentFocus) : -1;
+
+  const list = state.objectives.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+  const pages = Math.max(1, Math.ceil(list.length / OBJECTIVES_PER_PAGE));
+  objectivesPage = Math.min(Math.max(0, objectivesPage), pages - 1);
+  const slice = list.slice(objectivesPage * OBJECTIVES_PER_PAGE, (objectivesPage + 1) * OBJECTIVES_PER_PAGE);
+
+  $('#objectives-pager').innerHTML = pages > 1 ? `◀ <b>${objectivesPage+1}</b>/${pages} ▶` : `${list.length} items`;
+
+  const rowsEl = $('#objectives-rows');
+  rowsEl.innerHTML = '';
+  for (const o of slice) {
+    const row = document.createElement('div');
+    row.className = 'obj-row focusable' + (o.completed ? ' done' : '');
+    row.innerHTML = `
+      <span class="chk">${o.completed ? '☑' : '☐'}</span>
+      <span class="txt">${esc(o.text)}</span>`;
+    row._activate = async () => {
+      try {
+        const upd = await api('objectives/' + o.id, {
+          method: 'PUT', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ completed: !o.completed }),
+        });
+        const local = state.objectives.find(x => x.id === o.id);
+        if (local) local.completed = upd.completed;
+        renderers.objectives();
+        toast(upd.completed ? 'Done ✓' : 'Reopened');
+      } catch (e) { toast('Error: ' + e.message); }
+    };
+    rowsEl.appendChild(row);
+  }
+  if (!slice.length) rowsEl.innerHTML = '<div class="stub">No objectives. Add some in /admin.</div>';
+
+  if (wasIdx >= 0) {
+    const newRows = $$('#objectives-rows .obj-row');
+    setFocus(newRows[Math.min(wasIdx, newRows.length - 1)] || $('#view-objectives .back'));
+  }
+
+  dpadIntercept.left  = () => { if (objectivesPage > 0)       { objectivesPage--; renderers.objectives(); } return true; };
+  dpadIntercept.right = () => { if (objectivesPage < pages-1) { objectivesPage++; renderers.objectives(); } return true; };
+};
+
+/* ── CONVERT ──────────────────────────────────────────────────────────── */
+// Amount typed into the source side. Keypad inputs digits + an optional single
+// '.' for decimal entry. We keep this as a string so leading-zero / trailing-
+// dot states (e.g. "0.", "12.3") survive between keypresses.
+let convertAmount = '';
+let convertSrc = 'JPY';
+let convertTgt = 'USD';
+const KEYPAD = ['1','2','3','⌫', '4','5','6','0', '7','8','9','.'];
+
+// fx state holds the USD-based rate map fetched from /api/fx-rates. Cached for
+// the session — open.er-api.com only refreshes daily anyway.
+state.fx = state.fx || { rates: null, updatedAt: 0, loading: false };
+state.currencies = state.currencies || null; // [{ code, name }]
+
+async function ensureFxRates() {
+  if (state.fx.rates || state.fx.loading) return;
+  state.fx.loading = true;
+  try {
+    const r = await api('fx-rates');
+    state.fx.rates = r.rates || null;
+    state.fx.updatedAt = r.updatedAt || 0;
+  } catch { /* leave rates null — UI shows "rates unavailable" */ }
+  finally { state.fx.loading = false; }
+}
+
+async function ensureCurrencies() {
+  if (state.currencies) return;
+  try {
+    state.currencies = await api('currencies');
+  } catch { state.currencies = []; }
+}
+
+function currencyName(code) {
+  const c = (state.currencies || []).find((x) => x.code === code);
+  return c ? c.name : code;
+}
+
+// Cross-rate via USD base. Returns null if either code isn't quoted.
+function fxConvert(amount, from, to) {
+  const r = state.fx.rates;
+  if (!r || r[from] == null || r[to] == null) return null;
+  return amount * (r[to] / r[from]);
+}
+
+function fmtAmount(n, code) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency', currency: code, currencyDisplay: 'code',
+      maximumFractionDigits: 2,
+    }).format(n);
+  } catch {
+    return `${code} ${n.toFixed(2)}`;
+  }
+}
+
+renderers.convert = function () {
+  // First open: pull defaults from the active profile and kick off async fetches.
+  if (!renderers.convert._inited) {
+    convertSrc = state.settings.tripCurrency || 'JPY';
+    convertTgt = state.settings.homeCurrency || 'USD';
+    convertAmount = '';
+    renderers.convert._inited = true;
+    ensureFxRates().then(() => { if ($('#view-convert').hidden === false) renderers.convert(); });
+    ensureCurrencies();
+  }
+
+  $('#convert-src-chip').textContent = convertSrc;
+  $('#convert-tgt-chip').textContent = convertTgt;
+
+  // Build keypad once. Keys are stable across renders.
+  const pad = $('#convert-keypad');
+  if (!pad.children.length) {
+    for (const k of KEYPAD) {
+      const el = document.createElement('div');
+      el.className = 'key focusable' + (k === '⌫' || k === '.' ? ' fn' : '');
+      el.textContent = k;
+      el._activate = () => {
+        if (k === '⌫') {
+          convertAmount = convertAmount.slice(0, -1);
+        } else if (k === '.') {
+          if (!convertAmount.includes('.') && convertAmount.length < 9) {
+            convertAmount = (convertAmount || '0') + '.';
+          }
+        } else if (convertAmount.length < 10) {
+          // Strip lone leading zero so "0" + "5" → "5" (but "0." + "5" stays "0.5").
+          if (convertAmount === '0') convertAmount = '';
+          convertAmount += k;
+        }
+        updateConvertDisplay();
+      };
+      pad.appendChild(el);
+    }
+  }
+  updateConvertDisplay();
+};
+
+function updateConvertDisplay() {
+  const amt = convertAmount === '' || convertAmount === '.' ? 0 : parseFloat(convertAmount);
+  // Source display: echo what the user typed, but format the integer part with grouping.
+  let srcText;
+  if (convertAmount === '') {
+    srcText = `${convertSrc} 0`;
+  } else {
+    const [int, frac] = convertAmount.split('.');
+    const intFmt = (parseInt(int || '0', 10)).toLocaleString();
+    srcText = `${convertSrc} ${frac != null ? `${intFmt}.${frac}` : intFmt}`;
+  }
+  $('#convert-src').textContent = srcText;
+
+  if (!state.fx.rates) {
+    $('#convert-tgt').textContent = state.fx.loading ? '…' : 'rates unavailable';
+    $('#convert-rate').textContent = '';
+    return;
+  }
+  const converted = fxConvert(amt, convertSrc, convertTgt);
+  if (converted == null) {
+    $('#convert-tgt').textContent = `${convertTgt}: unsupported pair`;
+    $('#convert-rate').textContent = '';
+    return;
+  }
+  $('#convert-tgt').textContent = fmtAmount(converted, convertTgt);
+  const unit = fxConvert(1, convertSrc, convertTgt);
+  const decimals = unit < 0.01 ? 6 : unit < 1 ? 4 : 2;
+  $('#convert-rate').textContent = `1 ${convertSrc} = ${unit.toFixed(decimals)} ${convertTgt}`;
+}
+
+/* ── currency picker (used by CONVERT) ────────────────────────────────── */
+const PICKER_PER_PAGE = 6;
+let pickerPage = 0;
+let pickerSlot = 'src'; // 'src' | 'tgt'
+
+function openCurrencyPicker(slot) {
+  pickerSlot = slot;
+  // Land on the page containing the currently-selected code so it's easy to confirm.
+  const list = state.currencies || [];
+  const sel = slot === 'src' ? convertSrc : convertTgt;
+  const idx = Math.max(0, list.findIndex((c) => c.code === sel));
+  pickerPage = Math.floor(idx / PICKER_PER_PAGE);
+  openLayer($('#view-currency-picker'), { render: renderers.currencyPicker });
+}
+
+renderers.currencyPicker = function () {
+  $('#picker-title').textContent = pickerSlot === 'src' ? 'Source currency' : 'Target currency';
+  const list = state.currencies || [];
+  if (!list.length) {
+    $('#picker-rows').innerHTML = '<div class="stub">No currency list available.</div>';
+    $('#picker-pager').textContent = '';
+    dpadIntercept.left = dpadIntercept.right = null;
+    return;
+  }
+  const pages = Math.max(1, Math.ceil(list.length / PICKER_PER_PAGE));
+  pickerPage = Math.min(Math.max(0, pickerPage), pages - 1);
+  const slice = list.slice(pickerPage * PICKER_PER_PAGE, (pickerPage + 1) * PICKER_PER_PAGE);
+
+  $('#picker-pager').innerHTML = `◀ <b>${pickerPage+1}</b>/${pages} ▶`;
+  const rowsEl = $('#picker-rows');
+  rowsEl.innerHTML = '';
+  for (const c of slice) {
+    const row = document.createElement('div');
+    row.className = 'ccy-row focusable';
+    row.innerHTML = `<span class="code">${esc(c.code)}</span><span class="name">${esc(c.name)}</span>`;
+    row._activate = () => {
+      if (pickerSlot === 'src') convertSrc = c.code; else convertTgt = c.code;
+      goBack();
+      renderers.convert();
+    };
+    rowsEl.appendChild(row);
+  }
+  // First focusable in the list so ↓ scrolls through.
+  setFocus($$('#picker-rows .ccy-row')[0] || $('#view-currency-picker .back'));
+
+  dpadIntercept.left  = () => { if (pickerPage > 0)       { pickerPage--; renderers.currencyPicker(); } return true; };
+  dpadIntercept.right = () => { if (pickerPage < pages-1) { pickerPage++; renderers.currencyPicker(); } return true; };
+};
+
+/* ── NOTES ────────────────────────────────────────────────────────────── */
+const NOTES_PER_PAGE = 5;
+let notesPage = 0;
+
+renderers.notes = function () {
+  const oldRows = $$('#notes-rows .note-row');
+  const wasIdx = oldRows.includes(currentFocus) ? oldRows.indexOf(currentFocus) : -1;
+
+  const list = [...state.notes].sort((a, b) =>
+    (b.pinned - a.pinned) || ((a.order ?? 0) - (b.order ?? 0)));
+
+  const pages = Math.max(1, Math.ceil(list.length / NOTES_PER_PAGE));
+  notesPage = Math.min(Math.max(0, notesPage), pages - 1);
+  const slice = list.slice(notesPage * NOTES_PER_PAGE, (notesPage + 1) * NOTES_PER_PAGE);
+
+  $('#notes-pager').innerHTML = pages > 1 ? `◀ <b>${notesPage+1}</b>/${pages} ▶` : `${list.length} notes`;
+
+  const rowsEl = $('#notes-rows');
+  rowsEl.innerHTML = '';
+  for (const n of slice) {
+    const row = document.createElement('div');
+    row.className = 'note-row focusable';
+    row.innerHTML = `
+      <span class="pin">${n.pinned ? '📌' : ''}</span>
+      <span class="ttl">${esc(n.title)}</span>
+      <span class="pre">${esc((n.content || '').split('\n')[0])}</span>`;
+    row._activate = () => openNoteReader(n);
+    rowsEl.appendChild(row);
+  }
+  if (!slice.length) rowsEl.innerHTML = '<div class="stub">No notes. Add some in /admin.</div>';
+
+  if (wasIdx >= 0) {
+    const newRows = $$('#notes-rows .note-row');
+    setFocus(newRows[Math.min(wasIdx, newRows.length - 1)] || $('#view-notes .back'));
+  }
+
+  dpadIntercept.left  = () => { if (notesPage > 0)       { notesPage--; renderers.notes(); } return true; };
+  dpadIntercept.right = () => { if (notesPage < pages-1) { notesPage++; renderers.notes(); } return true; };
+};
+
+function openNoteReader(note) {
+  openLayer($('#view-note-reader'), {
+    render: () => {
+      $('#note-reader-title').textContent = note.title;
+      const c = $('#note-reader-content');
+      c.textContent = note.content || '(empty)';
+      c.scrollTop = 0;
+      // Defer the overflow check to after layout.
+      requestAnimationFrame(() => {
+        $('#note-reader-hint').textContent =
+          c.scrollHeight > c.clientHeight ? '↑↓ scroll · Esc back' : '';
+      });
+      // Up/Down scroll the reader when it has focus; at top, release Up to spatial nav.
+      const STEP = 120;
+      dpadIntercept.down = () => {
+        if (currentFocus === c) { c.scrollTop = Math.min(c.scrollTop + STEP, c.scrollHeight); return true; }
+        return false;
+      };
+      dpadIntercept.up = () => {
+        if (currentFocus === c && c.scrollTop > 0) { c.scrollTop = Math.max(0, c.scrollTop - STEP); return true; }
+        return false;
+      };
+    },
+  });
+  // openLayer focused Back; move to the content so first ↓ scrolls.
+  setFocus($('#note-reader-content'));
+}
+
+/* ── actions registry ─────────────────────────────────────────────────── */
+const actions = {
+  nearby:  () => { nearbyPage = 0; nearbyMode = 'list'; focusedPoiId = null; openView('nearby'); },
+  brief:   () => openView('brief'),
+  objectives: () => { objectivesPage = 0; openView('objectives'); },
+  convert: () => { convertAmount = ''; openView('convert'); },
+  'convert-swap': () => {
+    [convertSrc, convertTgt] = [convertTgt, convertSrc];
+    renderers.convert();
+    setFocus($('#convert-swap'));
+  },
+  'convert-pick-src': () => openCurrencyPicker('src'),
+  'convert-pick-tgt': () => openCurrencyPicker('tgt'),
+  notes:   () => { notesPage = 0; openView('notes'); },
+  'nearby-toggle': () => {
+    nearbyMode = nearbyMode === 'list' ? 'ar' : 'list';
+    renderers.nearby();
+    // After mode switch, focus the new view (or stay on toggle if user just clicked it).
+    setFocus($('#nearby-mode'));
+  },
+  'ar-count-adjust': () => {
+    // Enter on the chip cycles forward (wraps at the end), matching the Right
+    // arrow's behavior but reachable via single-button Select on the glasses.
+    const idx = AR_COUNT_TICKS.indexOf(arMaxCount);
+    arMaxCount = AR_COUNT_TICKS[(idx + 1) % AR_COUNT_TICKS.length];
+    renderers.nearby();
+    setFocus($('#ar-count'));
+  },
+  'ar-unfocus': () => {
+    focusedPoiId = null;
+    renderers.nearby();
+    setFocus($('#nearby-mode'));
+  },
+};
+
+function activate(el) {
+  if (!el) return;
+  if (el.dataset.back !== undefined) { goBack(); return; }
+  const act = el.dataset.act;
+  if (act && actions[act]) { actions[act](el); return; }
+  // later phases attach el._activate for dynamically created rows
+  if (typeof el._activate === 'function') el._activate();
+}
+
+/* ── DPAD listener ────────────────────────────────────────────────────── */
+// Capture phase so we get the event before any default webview handler.
+window.addEventListener('keydown', (ev) => {
+  const dir = { ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right' }[ev.key];
+  if (dir) {
+    if (!(dpadIntercept[dir] && dpadIntercept[dir]())) moveFocus(dir);
+  } else if (ev.key === 'Enter') {
+    activate(currentFocus);
+  } else if (ev.key === 'Escape') {
+    goBack();
+  } else {
+    return;
+  }
+  ev.preventDefault();
+  ev.stopPropagation();
+}, true);
+
+/* ── toast ────────────────────────────────────────────────────────────── */
+function toast(msg) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+/* ── compass / device orientation ─────────────────────────────────────── */
+// Tilt-compensated heading from Euler angles. Returns degrees in [0, 360).
+// Using alpha alone is only valid when the device is held roughly upright
+// (phone in portrait); on a head-worn device beta sits near 90°, which puts
+// alpha in gimbal-lock and causes ~180° flips on small pitch/roll. This
+// builds the rotation matrix, projects the device's facing axis onto the
+// world horizontal plane, and returns the atan2 azimuth — gimbal-lock-free.
+// Per MDN's "Orientation and motion data explained" derivation.
+function compassHeadingFromEuler(alpha, beta, gamma) {
+  const aR = alpha * Math.PI / 180;
+  const bR = beta  * Math.PI / 180;
+  const gR = gamma * Math.PI / 180;
+  const cA = Math.cos(aR), sA = Math.sin(aR);
+  const sB = Math.sin(bR);
+  const cG = Math.cos(gR), sG = Math.sin(gR);
+  const rA = -cA * sG - sA * sB * cG;
+  const rB = -sA * sG + cA * sB * cG;
+  let heading = Math.atan2(rA, rB);
+  if (heading < 0) heading += 2 * Math.PI;
+  return heading * 180 / Math.PI;
+}
+
+function startCompass() {
+  // Dev override: ?hd=45 fakes a fixed heading.
+  const fake = new URLSearchParams(location.search).get('hd');
+  if (fake && isFinite(+fake)) {
+    state.gps.heading = ((+fake) % 360 + 360) % 360;
+    onHeadingChange();
+    return;
+  }
+  if (typeof DeviceOrientationEvent === 'undefined') return;
+  // iOS gates behind requestPermission(). No in-app UI grants it now that
+  // COMPASS is gone — Meta glasses don't need the gate, and desktop testing
+  // can fall back to ?hd=<deg>.
+  if (typeof DeviceOrientationEvent.requestPermission === 'function' && !state._orientGranted) return;
+
+  let last = 0;
+  // EMA smoothing in unit-vector space so 359°↔1° wraparound doesn't average
+  // to 180°. Alpha low enough to absorb sensor noise, high enough that real
+  // head turns still feel responsive (~1 sample lag at 12 Hz).
+  const HEADING_ALPHA = 0.18;
+  let sx = null, sy = null;
+  const handler = (ev) => {
+    let h = null;
+    if (typeof ev.webkitCompassHeading === 'number') {
+      h = ev.webkitCompassHeading;                       // iOS: already tilt-compensated
+      state.gps.headingAccuracy = ev.webkitCompassAccuracy;
+    } else if (typeof ev.alpha === 'number'
+            && typeof ev.beta  === 'number'
+            && typeof ev.gamma === 'number') {
+      h = compassHeadingFromEuler(ev.alpha, ev.beta, ev.gamma);
+      // Relative-only events (no absolute reference): heading will have a
+      // constant offset from true north. Surface that fact via state so the
+      // COMPASS view can show "uncalibrated" if we want to later.
+      state.gps.headingAbsolute = !!ev.absolute;
+    }
+    if (h == null) return;
+    const rad = h * Math.PI / 180;
+    const nx = Math.sin(rad), ny = Math.cos(rad);
+    if (sx == null) { sx = nx; sy = ny; }                // seed on first sample
+    else {
+      sx = sx * (1 - HEADING_ALPHA) + nx * HEADING_ALPHA;
+      sy = sy * (1 - HEADING_ALPHA) + ny * HEADING_ALPHA;
+    }
+    state.gps.heading = (Math.atan2(sx, sy) * 180 / Math.PI + 360) % 360;
+    const now = Date.now();
+    if (now - last > 80) { last = now; onHeadingChange(); }   // throttle ~12 Hz
+  };
+  // Prefer the absolute event where supported.
+  if ('ondeviceorientationabsolute' in window) {
+    window.addEventListener('deviceorientationabsolute', handler);
+  } else {
+    window.addEventListener('deviceorientation', handler);
+  }
+}
+
+/** Called (throttled) whenever heading updates. Cheap: only touches transforms. */
+function onHeadingChange() {
+  updateArrows();
+  // AR mode needs a full re-render to re-position cards on the strip;
+  // list mode is fine with updateArrows() alone.
+  if (!$('#view-nearby').hidden && nearbyMode === 'ar') renderers.nearbyAR();
+}
+
+/* ── geolocation ──────────────────────────────────────────────────────── */
+let _watchId = null;
+// Position EMA: indoors/stationary GPS drifts 5–30 m between fixes, and AR
+// mode recomputes every POI bearing from raw lat/lng on each render — so
+// without smoothing, cards twitch ~1 Hz in lockstep with watchPosition. Alpha
+// mirrors HEADING_ALPHA's spirit: a one-off 10 m blip decays in ~3 fixes,
+// lag stays sub-second so walking still feels live.
+const GPS_ALPHA = 0.35;
+let _smLat = null, _smLng = null;
+
+function onGeoOk(pos) {
+  state.geoStatus = 'ok';
+  state.geoError = '';
+  state.geoBackoffMs = 10000;
+  if (state.geoRetryTimer) { clearTimeout(state.geoRetryTimer); state.geoRetryTimer = null; }
+  if (_smLat == null) { _smLat = pos.coords.latitude; _smLng = pos.coords.longitude; }
+  else {
+    _smLat = _smLat * (1 - GPS_ALPHA) + pos.coords.latitude * GPS_ALPHA;
+    _smLng = _smLng * (1 - GPS_ALPHA) + pos.coords.longitude * GPS_ALPHA;
+  }
+  state.gps = {
+    lat: _smLat,
+    lng: _smLng,
+    accuracy: pos.coords.accuracy,
+    // Compass handler is the only authoritative heading source. pos.coords.heading
+    // is GPS course-over-ground (only meaningful when moving briskly) and some
+    // stacks return 0 / stale values when stationary, which would clobber the
+    // smoothed compass reading on every fix.
+    heading: state.gps.heading,
+    headingAccuracy: state.gps.headingAccuracy,
+    ts: Date.now(),
+  };
+  updateHeader();
+  if (!$('#view-nearby').hidden) renderers.nearby();
+  updateArrows();
+}
+function onGeoErr(err) {
+  state.geoStatus = 'error';
+  state.geoError = ({ 1: 'denied', 2: 'unavailable', 3: 'timeout' })[err.code] || err.message || 'error';
+  console.warn('geo error', err.code, err.message);
+  updateHeader();
+  // Transient failures self-heal; 'denied' (code 1) needs a user gesture.
+  if (err.code === 2 || err.code === 3) scheduleGeoRetry();
+}
+
+function startGeo() {
+  // Dev override: ?at=35.66,139.70 fakes a fix (handy on desktop / no HTTPS).
+  const fake = new URLSearchParams(location.search).get('at');
+  if (fake) {
+    const [lat, lng] = fake.split(',').map(Number);
+    if (isFinite(lat) && isFinite(lng)) {
+      state.gps = { lat, lng, accuracy: 5, heading: null, ts: Date.now() };
+      state.geoStatus = 'ok';
+      setInterval(() => { state.gps.ts = Date.now(); }, 10000);
+      return;
+    }
+  }
+  if (!('geolocation' in navigator)) {
+    state.geoStatus = 'unsupported';
+    state.geoError = 'no geolocation API';
+    updateHeader();
+    return;
+  }
+  state.geoStatus = 'pending';
+  updateHeader();
+  if (_watchId != null) navigator.geolocation.clearWatch(_watchId);
+  _watchId = navigator.geolocation.watchPosition(onGeoOk, onGeoErr,
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+}
+
+/** User-gesture retry — triggers a fresh permission prompt if the webview
+ * was waiting for one. Must be called from a click / keypress handler. */
+async function retryGeo() {
+  state.geoStatus = 'pending';
+  state.geoError = '';
+  state.geoBackoffMs = 10000;
+  if (state.geoRetryTimer) { clearTimeout(state.geoRetryTimer); state.geoRetryTimer = null; }
+  _smLat = _smLng = null;
+  updateHeader();
+  if (navigator.permissions?.query) {
+    try {
+      const p = await navigator.permissions.query({ name: 'geolocation' });
+      console.log('permissions.geolocation =', p.state);
+    } catch (e) { console.warn('permissions query failed', e); }
+  }
+  // One-shot first; if it succeeds, install the watcher.
+  navigator.geolocation.getCurrentPosition(
+    (pos) => { onGeoOk(pos); startGeo(); },
+    onGeoErr,
+    { enableHighAccuracy: true, timeout: 30000 },
+  );
+}
+
+/** Silent restart on transient failures and silent stalls — backoff
+ *  10s → 30s → 60s, capped at 60s. Reset to 10s on the next successful fix.
+ *  Never called for 'denied'; that requires a user gesture via retryGeo. */
+function scheduleGeoRetry() {
+  if (state.geoRetryTimer) return;
+  const delay = state.geoBackoffMs;
+  state.geoBackoffMs = Math.min(60000, delay * 2);
+  console.log(`geo retry scheduled in ${delay}ms`);
+  state.geoRetryTimer = setTimeout(() => {
+    state.geoRetryTimer = null;
+    state.geoStatus = 'pending';
+    _smLat = _smLng = null;
+    updateHeader();
+    if (_watchId != null) navigator.geolocation.clearWatch(_watchId);
+    _watchId = navigator.geolocation.watchPosition(onGeoOk, onGeoErr,
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  }, delay);
+}
+
+// Stall watchdog: if status is still 'ok' but no update has arrived in 2min,
+// the watch is effectively dead — kick off a restart so the indicator and
+// downstream views recover without waiting for the user.
+setInterval(() => {
+  if (state.geoStatus === 'ok' && state.gps.ts && Date.now() - state.gps.ts > 120000) {
+    console.log('geo stall watchdog: fix is >2min old, restarting watch');
+    scheduleGeoRetry();
+  }
+}, 30000);
+
+/* ── boot ─────────────────────────────────────────────────────────────── */
+(async function boot() {
+  setFocus($('#menu .focusable'));   // top-left tile
+  updateHeader();
+  startGeo();
+  startCompass();
+  try { await loadAll(); } catch (e) { toast('Load failed: ' + e.message); }
+  // Seed activeProfileId so the first openView() doesn't think the profile
+  // "changed" on the very first read.
+  try { state.activeProfileId = (await api('active-profile')).id; } catch {}
+})();
+</script>
+</body>
+</html>

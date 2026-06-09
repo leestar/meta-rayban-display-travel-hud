@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=600, height=600, user-scalable=no">
+<title>Travel HUD · Sign in</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root {
+    --bg: #000;
+    --text: #f5f5f7;
+    --muted: #888;
+    --accent: #00d4ff;
+    --panel: #111;
+    --border: #2a2a2a;
+    --err: #ff5252;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 600px; height: 600px; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .card {
+    width: 420px;
+    padding: 32px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+  }
+  h1 {
+    font-size: 22px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 14px;
+    margin-bottom: 24px;
+  }
+  .error {
+    display: none;
+    margin-bottom: 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--err);
+    border-radius: 10px;
+    color: var(--err);
+    font-size: 14px;
+  }
+  .error.show { display: block; }
+  label {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  input[type="password"],
+  input[type="text"] {
+    width: 100%;
+    height: 88px;
+    padding: 0 16px;
+    font: inherit;
+    font-size: 18px;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    outline: none;
+    margin-bottom: 16px;
+  }
+  input[type="password"]:focus,
+  input[type="text"]:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.25);
+  }
+  input[name="code"] {
+    text-transform: uppercase;
+    letter-spacing: 4px;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+  button {
+    width: 100%;
+    height: 88px;
+    font: inherit;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    cursor: pointer;
+  }
+  button:focus,
+  button:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    outline: none;
+  }
+  .link {
+    display: inline-block;
+    margin-top: 12px;
+    color: var(--text);
+    text-decoration: none;
+    border-bottom: 1px dotted var(--muted);
+    font-size: 14px;
+  }
+  .link:focus,
+  .link:hover {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+    outline: none;
+  }
+</style>
+</head>
+<body>
+  <div class="card" id="card-login">
+    <h1>Travel HUD</h1>
+    <div class="sub">Enter password to continue. If you're pairing the glasses, also enter the 6-character code shown on them.</div>
+    <div id="error" class="error">Incorrect password.</div>
+    <form method="POST" action="/login" autocomplete="on">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+      <label for="code">Glasses code (optional)</label>
+      <input id="code" name="code" type="text" inputmode="latin" autocapitalize="characters" autocomplete="off" maxlength="6" spellcheck="false" placeholder="ABCDEF">
+      <input id="next" name="next" type="hidden" value="/">
+      <button type="submit">Sign in</button>
+    </form>
+  </div>
+  <div class="card" id="card-paired" style="display:none">
+    <h1>Glasses paired</h1>
+    <div class="sub">You can close this tab — the glasses will continue automatically.</div>
+    <a class="link" href="/">Open HUD here too →</a>
+  </div>
+  <div class="card" id="card-expired" style="display:none">
+    <h1>Code expired</h1>
+    <div class="sub">That code is no longer valid. Refresh the pair page on your glasses to get a new one, then try again.</div>
+    <a class="link" href="/login">Try again</a>
+  </div>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var card = function (id) { return document.getElementById(id); };
+      function show(which) {
+        ['card-login', 'card-paired', 'card-expired'].forEach(function (id) {
+          card(id).style.display = id === which ? '' : 'none';
+        });
+      }
+      if (q.get('paired') === '1') { show('card-paired'); return; }
+      if (q.get('expired') === '1') { show('card-expired'); return; }
+      if (q.get('error') === '1') card('error').classList.add('show');
+      var next = q.get('next');
+      if (next && next[0] === '/' && next[1] !== '/' && next[1] !== '\\') {
+        card('next').value = next;
+      }
+      var code = (q.get('code') || '').toUpperCase();
+      if (/^[A-Z2-9]{0,6}$/.test(code)) card('code').value = code;
+      // Force uppercase on input so users don't have to think about it.
+      card('code').addEventListener('input', function (e) {
+        var v = e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, '');
+        if (v !== e.target.value) e.target.value = v;
+      });
+    })();
+  </script>
+</body>
+</html>

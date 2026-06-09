@@ -1,0 +1,33 @@
+{
+  "name": "meta-rayban-display-travel-hud",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Travel HUD for Meta Ray-Ban Display glasses — DPAD-navigable POIs, objectives, notes, currency converter, and optional AI location briefings.",
+  "license": "MIT",
+  "keywords": [
+    "meta-ray-ban-display",
+    "smart-glasses",
+    "hud",
+    "travel",
+    "neural-band",
+    "web-app"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/leestar/meta-rayban-display-travel-hud.git"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "tunnel": "command -v cloudflared >/dev/null || { echo 'cloudflared not installed — see README'; exit 1; }; cloudflared tunnel --url http://localhost:${PORT:-3000}"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.96.0",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
